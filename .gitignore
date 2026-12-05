@@ -5,10 +5,12 @@ Cargo.lock.bak*
 
 # Backups (toutes variantes)
 *.bak
-*.bak.*
+*.bak-*
+*.bak_*
 *.bak[0-9]*
 **/*.bak
-**/*.bak.*
+**/*.bak-*
+**/*.bak_*
 **/*.bak[0-9]*
 *.swp
 *.swo
@@ -46,7 +48,14 @@ Partage/
 .idea/
 .DS_Store
 
-# Node (si jamais)
+# Node / Vite (dans fastshare-app/ et ailleurs)
 node_modules/
 **/node_modules/
 **/dist/
+.vite/
+*.tsbuildinfo
+
+# Tauri build artifacts
+**/src-tauri/target/
+**/src-tauri/gen/
+**/src-tauri/.tauri/

@@ -1,0 +1,170 @@
+:root {
+  /* Couleurs (inchangées) */
+  --bg: #0a0a0a;
+  --bg-rail: #141416;
+  --bg-side: rgba(22, 22, 24, 0.96);
+  --bg-panel: #111;
+  --bg-elev: #161616;
+  --bg-hover: #1a1a1a;
+  --border: #232323;
+  --border-strong: #2e2e2e;
+  --text: #e8e8e8;
+  --text-dim: #8a8a8a;
+  --text-faint: #555;
+  --accent: #4dd0e1;
+  --accent-dim: #2b7a85;
+  --success: #66bb6a;
+  --warning: #ffa726;
+  --error: #ef5350;
+  --magenta: #ce93d8;
+
+  /* Layout responsive */
+  --topbar-h: 70px;
+  --rail-w: 84px;
+  --sidebar-w: 340px;
+  --main-margin: 10px;
+  --main-radius: 16px;
+}
+
+@media (max-width: 1200px) {
+  :root {
+    --sidebar-w: 300px;
+    --rail-w: 76px;
+  }
+}
+
+@media (max-width: 1000px) {
+  :root {
+    --sidebar-w: 280px;
+    --rail-w: 68px;
+    --topbar-h: 64px;
+    --main-margin: 8px;
+  }
+}
+
+@media (max-width: 800px) {
+  :root {
+    --sidebar-w: 260px;
+    --rail-w: 60px;
+    --topbar-h: 58px;
+    --main-margin: 6px;
+    --main-radius: 12px;
+  }
+}
+
+@media (max-width: 700px) {
+  :root {
+    --topbar-h: 54px;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body, #app {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+html {
+  font-size: 14px;
+  text-size-adjust: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  /* Anti-FOUC : invisible jusqu'à ce que App.svelte mette .app-ready */
+  visibility: hidden;
+}
+
+body.app-ready {
+  visibility: visible;
+}
+
+/* Anti-FOUT : disable toutes les transitions pendant le 1er paint */
+body:not(.app-ready) *,
+body:not(.app-ready) *::before,
+body:not(.app-ready) *::after {
+  transition: none !important;
+  animation: none !important;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Fix critique : permet aux enfants flex de scroller */
+#app > * {
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+
+button, input, textarea, select {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+img, svg {
+  display: block;
+  max-width: 100%;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #333;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #444;
+}
+
+/* Optimisation rendu */
+.main-content,
+.secondary,
+.icon-rail {
+  contain: layout style;
+  will-change: transform;
+}
+
+/* Accessibilité : focus visible */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Réduction animations si l'utilisateur préfère */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
