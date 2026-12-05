@@ -1,0 +1,53 @@
+sequenceDiagram
+    autonumber
+    participant U as Utilisateur
+    participant M as main.rs
+    participant CL as client
+    participant PR as protocole
+    participant NET as Réseau
+    participant SV as serveur
+
+    U->>M: ping --pseudo alice
+    M->>M: scan → alice @ addr
+    M->>CL: ping(addr, 5s)
+    CL->>CL: debut = Instant::now()
+
+    CL->>NET: TcpStream::connect(addr)
+    NET-->>CL: OK (r, w)
+
+    rect rgba(200,220,255,0.15)
+        Note over CL,SV: Envoi Ping (JSON)
+        CL->>PR: envoyer(&mut w, Ping{seq:1})
+        PR->>PR: serde_json::to_vec → bytes
+        PR->>PR: bytes.len().to_be_bytes() → u32
+        PR->>NET: write([u32 len][JSON])
+        NET->>SV: TCP segments
+        SV->>PR: recevoir(&mut r)
+        PR->>PR: read_exact(4) → len
+        PR->>PR: read_exact(len) → json
+        PR->>PR: serde_json::from_slice → Message::Ping
+        PR-->>SV: Ping{seq:1}
+    end
+
+    SV->>SV: println "[serveur] → PING"
+    SV->>PR: envoyer(&mut w, Pong{seq:1})
+    PR->>NET: write([u32 len][JSON])
+    NET->>CL: TCP segments
+
+    rect rgba(220,255,200,0.15)
+        Note over CL,SV: Réception Pong
+        CL->>PR: recevoir(&mut r)
+        PR->>PR: read_exact(4) → len
+        PR->>PR: read_exact(len) → json
+        PR->>PR: serde_json::from_slice → Message::Pong
+        PR-->>CL: Pong{seq:1}
+        CL->>CL: match seq == 1 → OK
+    end
+
+    CL->>PR: envoyer(&mut w, Quit)
+    PR->>SV: [len][JSON Quit]
+    SV->>SV: break loop
+    SV->>NET: shutdown()
+
+    CL-->>M: Duration
+    M-->>U: "✅ réponse en X.XX ms"

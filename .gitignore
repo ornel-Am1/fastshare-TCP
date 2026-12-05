@@ -1,0 +1,52 @@
+# Rust
+/target/
+**/target/
+Cargo.lock.bak*
+
+# Backups (toutes variantes)
+*.bak
+*.bak.*
+*.bak[0-9]*
+**/*.bak
+**/*.bak.*
+**/*.bak[0-9]*
+*.swp
+*.swo
+*~
+
+# Médias lourds
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.zip
+*.tar.gz
+*.png
+*.jpg
+*.jpeg
+
+# Données utilisateur
+*.trfcompte
+data.db*
+settings.json
+session.json
+history.json
+received/
+nas/
+Transferts/
+Partage/
+.fastshare/
+
+# Logs / IDE
+*.log
+.env
+.env.local
+*.tmp
+.vscode/
+.idea/
+.DS_Store
+
+# Node (si jamais)
+node_modules/
+**/node_modules/
+**/dist/

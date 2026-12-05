@@ -1,0 +1,34 @@
+sequenceDiagram
+    autonumber
+    participant U as Utilisateur
+    participant M as main.rs
+    participant V as visibilite
+    participant S as UdpSocket
+    participant R as Réseau LAN
+
+    U->>M: run --pseudo alice --port 8443
+    M->>V: demarrer_annonce("alice", 8443)
+    V->>V: bind_udp_reuse(54321)
+    V->>S: Socket::new(IPv4, UDP)
+    S-->>V: socket configurée
+    V-->>M: (VisibiliteHandle, Receiver)
+
+    par Annonce (toutes les 2s)
+        loop ticker.tick()
+            V->>S: send_to FASTSHARE_V1
+            S->>R: broadcast 255.255.255.255:54321
+        end
+    and Écoute (continu)
+        loop recv_from()
+            R-->>S: paquet reçu
+            S-->>V: (n_bytes, addr)
+            V->>V: parser(&buf, addr)
+            alt valide et pas le mien
+                V->>M: tx.send(Pair)
+                M->>U: découvert bob
+            end
+        end
+    end
+
+    U->>M: Ctrl-C
+    M->>V: handle.arreter()

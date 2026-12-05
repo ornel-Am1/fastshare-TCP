@@ -1,0 +1,25 @@
+sequenceDiagram
+    autonumber
+    participant U as Utilisateur
+    participant M as main
+    participant V as visibilite
+    participant CL as client
+
+    U->>M: ping --discovery-id a1b2c3d4 [--pseudo alice]
+    M->>M: charger compte (ou génère)
+    M->>V: scanner(5s)
+    V-->>M: Vec<Pair>
+
+    M->>M: filtrer(pseudo == alice AND discovery_id starts_with a1b2c3d4)
+    alt 0 candidat
+        M-->>U: ❌ aucun pair ne correspond
+    else 1 candidat
+        M->>M: cible retenue
+    else N candidats
+        M-->>U: ❌ ambiguïté + liste
+    end
+
+    M->>CL: ping(addr, compte, appareil)
+    CL->>CL: TLS + envoi CertificatDevice
+    CL-->>M: Duration (RTT)
+    M-->>U: ✅ identité vérifiée + X ms

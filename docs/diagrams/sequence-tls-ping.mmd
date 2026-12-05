@@ -1,0 +1,30 @@
+sequenceDiagram
+    autonumber
+    participant U as Utilisateur
+    participant CL as client
+    participant TR as transport
+    participant NET as Réseau
+    participant SV as serveur
+
+    U->>CL: ping(alice.addr)
+    CL->>TR: generer_identite_tls()
+    TR-->>CL: IdentiteTls
+    CL->>TR: config_client(identite)
+    TR-->>CL: Arc<ClientConfig>
+
+    CL->>NET: TcpStream::connect
+    CL->>TR: TlsConnector::connect
+    TR->>NET: ClientHello
+    NET->>SV: TLS handshake
+    SV-->>NET: ServerHello + Cert
+    NET-->>TR: Tunnel TLS établi
+    TR-->>CL: TlsStream
+
+    rect rgba(220,255,200,0.15)
+        Note over CL,SV: Échange chiffré
+        CL->>SV: Ping (chiffré)
+        SV->>CL: Pong (chiffré)
+        CL->>SV: Quit (chiffré)
+    end
+
+    CL-->>U: RTT mesuré

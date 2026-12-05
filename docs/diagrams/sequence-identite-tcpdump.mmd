@@ -1,0 +1,16 @@
+sequenceDiagram
+    autonumber
+    participant SNI as Espion réseau
+    participant CL as client
+    participant SV as serveur
+
+    Note over SNI: Voit tout le trafic<br/>mais ne peut PAS participer
+
+    CL->>SV: TLS handshake (binaire)
+    SNI->>SNI: lit SNI "transfert.local"  (public)
+    SNI->>SNI: lit ALPN "fastshare/1"     (public)
+    SNI->>SNI: lit cert TLS auto-signé    (public, jetable)
+    Note over SNI: ❌ Ne peut PAS lire la signature Ed25519<br/>❌ Ne peut PAS forger un certificat<br/>❌ Ne peut PAS lire le Ping/Pong
+
+    CL->>SV: Message::Certificat (chiffré)
+    Note over SNI: voit du binaire illisible

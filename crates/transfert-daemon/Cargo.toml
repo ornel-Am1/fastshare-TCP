@@ -1,0 +1,20 @@
+[package]
+name = "transfert-daemon"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "transfert-daemon"
+path = "src/main.rs"
+
+[dependencies]
+transfert-core = { path = "../transfert-core" }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"
+rustyline = "14"
+colored = "2"
+dirs = "5"
+uuid = { version = "1", features = ["v4"] }

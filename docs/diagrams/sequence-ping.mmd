@@ -1,0 +1,62 @@
+sequenceDiagram
+    autonumber
+    participant U as Utilisateur (Bob)
+    participant M as main.rs
+    participant V as visibilite
+    participant CL as client
+    participant NET as Réseau LAN
+    participant SV as serveur (Alice)
+
+    Note over U,M: transfert-daemon ping --pseudo alice
+
+    U->>M: ping --pseudo alice [--scan 5s]
+    M->>M: Arguments parsés
+
+    rect rgba(200,220,255,0.15)
+        Note over M,V: Étape 1 : Découverte
+        M->>V: scanner(Duration::from_secs(5))
+        V->>NET: bind_udp_reuse(54321)
+        loop jusqu'à deadline 5s
+            V->>NET: recv_from() avec timeout 200ms
+            NET-->>V: annonces (alice, bobV…)
+            V->>V: parser() → pairs.insert
+        end
+        V-->>M: Vec<Pair>
+        M->>M: find(|p| p.pseudo == "alice")
+        alt alice introuvable
+            M-->>U: Err "pair 'alice' introuvable"
+        end
+    end
+
+    rect rgba(220,255,200,0.15)
+        Note over M,CL: Étape 2 : Connexion TCP
+        M->>CL: ping(alice.addr, 5s)
+        CL->>CL: debut = Instant::now()
+        CL->>NET: TcpStream::connect(addr) [timeout 5s]
+        NET->>SV: SYN
+        SV-->>NET: SYN-ACK
+        NET-->>CL: ACK
+        Note right of CL: connect OK
+    end
+
+    rect rgba(255,240,200,0.15)
+        Note over CL,SV: Étape 3 : Échange hello
+        CL->>CL: stream.into_split()
+        CL->>SV: write("hello\n")
+        SV->>SV: read_line() → "hello"
+        SV->>SV: println "[serveur] {addr} → hello"
+        SV->>CL: write("hello from server\n")
+        SV->>SV: w.shutdown()
+    end
+
+    rect rgba(255,220,220,0.15)
+        Note over CL,M: Étape 4 : Validation
+        CL->>CL: read_line() avec timeout 5s
+        alt réponse != "hello from server"
+            CL-->>M: Err(InvalidData)
+            M-->>U: Err "réponse inattendue"
+        end
+        CL->>CL: rtt = debut.elapsed()
+        CL-->>M: Duration
+        M-->>U: "✅ réponse en X.XX ms"
+    end

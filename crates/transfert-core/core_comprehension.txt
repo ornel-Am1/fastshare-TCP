@@ -1,0 +1,678 @@
+# Documentation complète du core — `CORE.md`
+
+Je vais créer un fichier `CORE.md` à la racine du projet qui documente **tout** le core : architecture, flux de données, décisions de conception, pièges, et état actuel.
+
+---
+
+## Fichier à créer : `~/Projets/fastshare-TCP/CORE.md`
+
+```bash
+cd ~/Projets/fastshare-TCP
+```
+
+Copie ce contenu dans `CORE.md` :
+
+```markdown
+# FastShare — Documentation complète du core
+
+> **Version** : 1.0.0
+> **Dernière mise à jour** : 2025-12-05
+> **État** : Stable — transferts fiables à 90-99 Mo/s
+> **Objectif** : permettre à n'importe quelle IA (ou développeur) de comprendre l'architecture, les décisions de conception, et l'état exact du code pour continuer le développement sans régression.
+
+---
+
+## 1. Vue d'ensemble
+
+FastShare est un outil de transfert de fichiers P2P sur réseau local (LAN), avec :
+- **Découverte automatique** par UDP multicast + broadcast
+- **Sessions chiffrées** TLS (rustls, certificats auto-signés acceptés)
+- **Chat texte** + **transfert de fichiers** (raw binaire)
+- **NAS distant** (listing, get, cat, head, stat, mkdir, rm, mv, cp)
+- **REPL interactif** (rustyline + ExternalPrinter)
+- **Interface CLI** et **Tauri** (deux binaires partagent le même `transfert-core`)
+
+### Structure du workspace
+
+```
+fastshare-TCP/
+├── crates/
+│   ├── transfert-core/          ← LE CORE (bibliothèque)
+│   │   └── src/
+│   │       ├── lib.rs           ← agrège tous les modules
+│   │       ├── capacites.rs     ← détection hardware + benchmark disque
+│   │       ├── client.rs        ← boucle client TLS (ouvrir_session)
+│   │       ├── fichiers.rs      ← transferts + opérations FS
+│   │       ├── identite.rs      ← Ed25519, certificats, IDs
+│   │       ├── offres.rs        ← bitflags NAS/transfert
+│   │       ├── protocole.rs     ← wire format bincode
+│   │       ├── serveur.rs       ← boucle serveur TLS (gerer)
+│   │       ├── stockage.rs      ← compte chiffré (Argon2 + ChaCha20)
+│   │       ├── transport.rs     ← TLS + TCP_NODELAY + keepalive
+│   │       ├── verification.rs  ← vérification cert auto-cohérent
+│   │       └── visibilite.rs    ← découverte UDP multicast
+│   ├── transfert-daemon/        ← BINAIRE CLI
+│   │   └── src/
+│   │       ├── main.rs          ← point d'entrée (clap subcommands)
+│   │       ├── repl.rs          ← REPL interactif
+│   │       ├── barre.rs         ← barres de progression
+│   │       └── ui.rs            ← helpers d'affichage coloré
+│   └── transfert-tauri/         ← BINAIRE Tauri (UI graphique)
+└── backups/                     ← backups du core (voir §9)
+```
+
+---
+
+## 2. Architecture des sessions
+
+### 2.1 Modèle symétrique
+
+**Chaque pair est à la fois serveur ET client.** Un pair peut :
+- **Écouter** sur `port` (par défaut 8443) → `serveur::demarrer` → boucle `gerer`
+- **Se connecter** à un autre pair → `client::ouvrir_session` → boucle principale
+
+**Les deux boucles sont symétriques** : même structure `tokio::select!`, même gestion des messages, même dispatch raw.
+
+### 2.2 Handshake TLS
+
+```
+Client (ouvrir_session)                    Serveur (gerer)
+─────────────────────────                  ─────────────────────
+TCP connect
+TLS handshake (rustls)                     TLS accept
+                                           │
+protocole::envoyer(Hello {                 protocole::recevoir() → Hello
+  cert, discovery_id, pseudo,
+  je_donne, intent                         verification::verifier_certificat()
+})                                         │
+                                           │ (si session_active → Bye + return)
+                                           │ (si connection_pending → UI ConnectionRequest)
+                                           │ (attendre décision user : accept/reject)
+                                           │
+                                           protocole::envoyer(Accueil {
+                                             pseudo, discovery_id,
+                                             je_donne, device_type
+                                           })
+protocole::recevoir() → Accueil            │
+                                           │
+create writer task                         create writer task
+create disk task                           create disk task
+create cmd_tx/cmd_rx                       create cmd_tx/cmd_rx
+create SessionHandle                       create SessionHandle
+* session_active = Some(handle)            * session_active = Some(handle)
+                                           │
+UI SessionOuverte                          UI SessionOuverte
+                                           │
+boucle select! {                           boucle select! {
+  cmd_rx.recv() → EnvoyerFichier             cmd_rx.recv() → EnvoyerFichier
+  protocole::recevoir(r) → dispatch          protocole::recevoir(r) → dispatch
+}                                          }
+```
+
+### 2.3 `SessionHandle` — l'état partagé
+
+`SessionHandle` est **le contrat** entre le REPL et la boucle principale. Il est stocké dans `session_active: Arc<RwLock<Option<SessionHandle>>>` et contient :
+
+```rust
+pub struct SessionHandle {
+    pub pair_pseudo: String,           // pseudo de l'autre pair
+    pub pair_discovery_id: DiscoveryId,
+    pub pair_device_type: String,
+    pub pair_account_id: AccountId,
+    pub je_donne: Offres,              // ce que JE partage (NAS, transfert)
+    pub il_donne: Offres,              // ce que L'AUTRE partage
+    pub tx_msg: mpsc::Sender<Message>, // canal d'envoi de messages protocole
+    pub transfert: Arc<Mutex<Option<TransfertEnCours>>>,  // fallback bincode
+    pub cwd_distant: Arc<RwLock<String>>,  // cwd distant (NAS)
+    pub annulations: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    pub pause_states: Arc<Mutex<HashMap<String, Arc<PauseState>>>>,
+    pub cmd_tx: mpsc::Sender<RawCommand>,  // canal pour commandes raw
+}
+```
+
+**Points importants** :
+- `tx_msg` est utilisé par le REPL pour envoyer des `Message` (chat, ls, fs ops, etc.)
+- `cmd_tx` est utilisé par le REPL pour envoyer des `RawCommand::EnvoyerFichier` (transferts raw)
+- `annulations` et `pause_states` sont des maps par nom de fichier (plusieurs transferts simultanés)
+- `transfert` est utilisé **uniquement** pour le fallback bincode (`FichierChunk`)
+
+---
+
+## 3. Le protocole wire (`protocole.rs`)
+
+### 3.1 Format
+
+```
+[u32 BE longueur][payload bincode]
+```
+
+- **`TAILLE_MAX = 64 MB`** : un message ne peut pas dépasser 64 Mo
+- **`len == 0`** : invalide
+- **`len > 64 MB`** : invalide
+
+### 3.2 Messages
+
+| Variant | Sens | Usage |
+|---|---|---|
+| `Hello` | C→S | Handshake initial (cert, discovery_id, je_donne) |
+| `Accueil` | S→C | Réponse au Hello (je_donne, device_type) |
+| `Texte { contenu, id }` | both | Chat |
+| `SupprimerTexte { id }` | both | Suppression message |
+| `PermUpdate { je_donne }` | both | Mise à jour permissions |
+| `Ping` / `Pong` | both | Keepalive |
+| `LsDemande { chemin }` | both | Listing NAS |
+| `LsReponse { entrees, erreur, chemin }` | both | Réponse listing |
+| `LsRecursifDemande` / `LsRecursifReponse` | both | Listing récursif |
+| `GetDossierDemande { chemin }` | both | Récupérer dossier |
+| `FichierDemande { sens, nom, chemin_distant, taille, hash }` | both | Début transfert |
+| `FichierOK` | both | Prêt pour raw |
+| `FichierChunk { data: Vec<u8>, dernier }` | both | **Fallback bincode UNIQUEMENT** |
+| `FichierFin { ok, message }` | both | Fin transfert (hash) |
+| `AnnulerFichier`, `PauseFichier`, `ReprendreFichier` | both | Contrôle transfert |
+| `FsOpDemande { op, chemin, arg }` | both | Opération FS distante |
+| `FsOpReponse { ok, message, sortie }` | both | Réponse FS |
+| `Bye` | both | Fermeture session |
+| `Erreur { message }` | both | Erreur |
+
+### 3.3 Le double rôle de `FichierDemande`
+
+`FichierDemande` est utilisé **dans deux contextes** :
+
+1. **`sens: "envoi"`** — l'émetteur initie un transfert vers le récepteur
+2. **`sens: "get"`** — le client demande un fichier au serveur (NAS)
+
+**Différenciation dans les boucles** :
+```rust
+Ok(Message::FichierDemande { sens, .. }) if sens == "envoi" => {
+    BoucleAction::Raw { .. }        // ← transfert raw (gros fichiers)
+}
+Ok(Message::FichierDemande { sens, .. }) if sens == "get" => {
+    // serveur : spawn servir_get (fallback bincode)
+    // client : spawn servir_get (fallback bincode)
+}
+```
+
+**⚠️ Important** : le chemin `"envoi"` utilise **raw** (rapide). Le chemin `"get"` utilise **bincode** (lent, mais fonctionne pour les petits fichiers).
+
+---
+
+## 4. Le transfert RAW (chemin chaud)
+
+### 4.1 Architecture
+
+```
+ÉMETTEUR (envoyer_fichier_raw_v2)          RÉCEPTEUR (recevoir_fichier_raw)
+──────────────────────────────────         ──────────────────────────────────
+1. envoyer(FichierDemande{sens:envoi})
+2. attendre FichierOK                     1. recevoir(FichierDemande)
+                                           2. envoyer(FichierOK)
+                                           3. create(File)
+                                           4. spawn_blocking(hash thread)
+
+3. open(File)
+4. boucle :
+   - read(fichier, buf)
+   - write_all(socket, buf)                5. boucle :
+   - hasher.update(buf)                       - read_buf(socket, BytesMut)
+                                              - write_all(fichier, chunk)
+5. write_all(socket, hash_32_octets)          - hash_tx.try_send(chunk.clone())
+                                              - ui.try_send(Progression)
+6. attendre FichierFin
+                                           6. hash_handle.await()
+7. recevoir(FichierFin{ok, hash})          7. vérifier hash
+8. ✅ envoi RAW terminé                    8. envoyer(FichierFin{ok, hash})
+                                           9. tx_msg.send(Texte{📎 fichier reçu})
+                                           10. ✅ réception RAW terminée
+```
+
+### 4.2 Décisions de conception critiques
+
+#### `CHUNK_SIZE = 1 Mo` (ligne 11 de `fichiers.rs`)
+
+- **1 Mo** = compromis entre réactivité du hash (~10 ms/chunk) et débit
+- **2 Mo** causait un deadlock (hash trop lent, buffer TCP saturé)
+- **4 Mo+** possible maintenant que `sync_channel(32)` + `block_in_place` sont en place
+
+#### `sync_channel(32)` pour le hash (ligne 604)
+
+```rust
+let (hash_tx, hash_rx) = std::sync::mpsc::sync_channel::<bytes::Bytes>(32);
+```
+
+- **Buffer de 32 chunks** = 32 Mo avec `CHUNK_SIZE = 1 Mo`
+- **Sans buffer** (`channel()`) : `send()` bloque dès que le thread hash est occupé → deadlock
+- **Avec buffer** : le sender ne bloque que si 32 chunks sont en attente
+
+#### `block_in_place` pour le hash (ligne 657)
+
+```rust
+match hash_tx.try_send(chunk.clone()) {
+    Ok(()) => {}
+    Err(TrySendError::Full(_)) => {
+        tokio::task::block_in_place(|| {
+            let _ = hash_tx.send(chunk);
+        });
+    }
+    Err(TrySendError::Disconnected(_)) => return Err("thread hash terminé".into()),
+}
+```
+
+- **`try_send`** : non-bloquant
+- **`block_in_place`** : si le buffer est plein, bloque **ce worker Tokio uniquement** (pas tout le runtime)
+- **`chunk.clone()`** : O(1) car `Bytes` est une référence comptée
+
+#### Zero-copy avec `bytes::Bytes`
+
+```rust
+let mut buffer = bytes::BytesMut::with_capacity(CHUNK_SIZE);
+// ...
+let chunk = buffer.split_to(a_lire).freeze();  // Bytes (référence comptée)
+fichier.write_all(&chunk).await?;              // écrit sans copie
+hash_tx.try_send(chunk.clone())?;               // clone O(1)
+```
+
+- `BytesMut::split_to()` retourne un `BytesMut` qui partage le buffer
+- `.freeze()` convertit en `Bytes` (immutable, référence comptée)
+- `chunk.clone()` = O(1) (incrémente un compteur atomique)
+
+### 4.3 Le hash
+
+- **Blake3** (plus rapide que SHA-256)
+- **Déporté** dans un `spawn_blocking` (thread dédié, pas de blocage runtime)
+- **32 octets bruts** envoyés à la fin du raw (pas de hex)
+- **Vérification** : le récepteur compare `hash_attendu` (optionnel) avec `hash_local`
+
+### 4.4 Fallback bincode
+
+Si le raw échoue (par exemple, vieux client), le protocole `FichierChunk` reste disponible :
+- `Message::FichierChunk { data: Vec<u8>, dernier }`
+- **5 copies de 1 Mo par chunk** (read, to_vec, bincode, deserialize, write)
+- **Débit ~77 Mo/s** (contre 90-99 Mo/s en raw)
+- **Utilisé uniquement pour `sens: "get"`** et les petits fichiers
+
+---
+
+## 5. Les boucles principales (`client.rs` / `serveur.rs`)
+
+### 5.1 Structure (après fixes)
+
+```rust
+loop {
+    let action = tokio::select! {
+        Some(cmd) = cmd_rx.recv() => {
+            match cmd {
+                RawCommand::EnvoyerFichier { path, nom, reply_tx } => {
+                    let mut wg = w.lock().await;
+                    let res = fichiers::envoyer_fichier_raw_v2(
+                        &path, &nom, &mut *wg, &mut r, &ui, &pair_pseudo
+                    ).await;
+                    let _ = reply_tx.send(res);
+                }
+            }
+            BoucleAction::Continuer
+        }
+        res = protocole::recevoir(&mut r) => {
+            match res {
+                Ok(Message::FichierDemande { sens, nom, taille, hash, .. })
+                    if sens == "envoi" =>
+                {
+                    BoucleAction::Raw { nom, taille, hash }
+                }
+                Ok(Message::Texte { .. }) => { /* traiter */ BoucleAction::Continuer }
+                Ok(Message::LsDemande { .. }) => { /* traiter */ BoucleAction::Continuer }
+                // ... tous les autres messages
+                Ok(Message::Bye) | Err(_) => BoucleAction::Quitter,
+            }
+        }
+    };
+
+    match action {
+        BoucleAction::Continuer => {}
+        BoucleAction::Quitter => break,
+        BoucleAction::Raw { nom, taille, hash } => {
+            // ICI, r et w sont LIBRES (sortie du select!)
+            let destination = fichiers::unique_dest(&config.dossier_transferts, &nom);
+            let token = tokio_util::sync::CancellationToken::new();
+            let pause = Arc::new(PauseState::new());
+            let mut wg = w.lock().await;
+            let res = fichiers::recevoir_fichier_raw(
+                &mut r, &mut *wg, &nom, taille, &hash, &destination,
+                &ui, &pair_pseudo, &tx_msg, token, pause,
+            ).await;
+            drop(wg);
+            if let Err(e) = res {
+                let _ = ui.send(UiEvent::ErreurFichier { message: e }).await;
+            }
+        }
+    }
+}
+```
+
+### 5.2 Pourquoi `BoucleAction` ?
+
+Le `tokio::select!` emprunte `&mut r` et `&mut w` (via `w.lock().await`). Si on appelait `recevoir_fichier_raw` **dans** le `select!`, il y aurait conflit d'emprunt.
+
+**Solution** : le `select!` **retourne** une `BoucleAction`, et le `match action` (hors `select!`) appelle `recevoir_fichier_raw` avec `r` et `w` **libres**.
+
+### 5.3 Writer task
+
+```rust
+let w_writer = w.clone();
+tokio::spawn(async move {
+    while let Some(msg) = rx_msg.recv().await {
+        let mut wg = w_writer.lock().await;
+        if protocole::envoyer(&mut *wg, &msg).await.is_err() { break; }
+        if matches!(msg, Message::Bye) { break; }
+    }
+    // ⚠️ PAS de shutdown() ici (fix B)
+});
+```
+
+**Rôle** : sérialiser les envois de `Message` (chat, ls, fs ops, etc.) sur `w`.
+
+**⚠️ Important** : **ne pas** faire `wg.shutdown().await` ici. La fermeture est gérée par la boucle principale (à la fin, après `break`).
+
+### 5.4 Fix B — shutdown() final
+
+À la **fin** de `ouvrir_session` et `gerer`, après la boucle :
+
+```rust
+{
+    let mut wg = w.lock().await;
+    let _ = wg.shutdown().await;
+}
+*session_active.write().await = None;
+let _ = ui.send(UiEvent::SessionFermee { ... }).await;
+```
+
+**Rôle** : fermer proprement `w` **une seule fois**, quand la boucle a décidé de terminer.
+
+---
+
+## 6. Le REPL (`repl.rs`)
+
+### 6.1 Architecture
+
+```
+boucle REPL (tokio::select!)
+  ├── rx_line.recv() → traiter_commande()
+  │     ├── traiter_accueil()  (pas de session)
+  │     └── traiter_chat()     (session active)
+  └── ui_rx.recv() → traiter_event()
+        └── afficher barres, messages, session events
+```
+
+### 6.2 Envoi de fichier — deux chemins
+
+**Petits fichiers ou fallback** (non utilisé actuellement) :
+```rust
+client::envoyer_fichier(&tx, &path, &nom, ...).await
+```
+
+**Gros fichiers (chemin chaud)** :
+```rust
+let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+cmd_tx.send(RawCommand::EnvoyerFichier {
+    path, nom, reply_tx,
+}).await?;
+match reply_rx.await {
+    Ok(Ok(())) => {}    // succès
+    Ok(Err(e)) => {}    // erreur
+    Err(_) => {}        // session fermée
+}
+```
+
+**⚠️ Important** : le REPL utilise `cmd_tx.send(RawCommand::EnvoyerFichier { .. })` pour les transferts. **Ne pas** utiliser `client::envoyer_fichier` (bincode) pour les gros fichiers.
+
+### 6.3 Le bug `unused variable: cmd_tx` (lignes 1066, 1167)
+
+Dans `repl.rs`, il y a un **doublon** de `cmd_tx` :
+
+```rust
+let Some(cmd_tx) = cmd_tx_opt else { ... };  // 1er
+let cmd_tx_opt = { ... };                      // 2e
+let Some(cmd_tx) = cmd_tx_opt else { ... };  // shadow
+```
+
+**Le 2e `cmd_tx` fonctionne.** Le 1er est inutilisé (warning). **Pas bloquant**, mais à nettoyer.
+
+### 6.4 `thread 'main' panicked` si `tee` est utilisé
+
+`rustyline::Editor::create_external_printer()` **exige un TTY**. Si la sortie est redirigée (`| tee`), le REPL crashe.
+
+**Solution** : utiliser `script` ou lancer sans redirection :
+```bash
+# ✅ Bon
+./target/release/transfert-daemon run --pseudo bob --port 8443
+
+# ✅ Bon (garde les logs)
+script -q -c "./target/release/transfert-daemon run --pseudo bob --port 8443" /tmp/bob.log
+
+# ❌ Casse rustyline
+./target/release/transfert-daemon run --pseudo bob --port 8443 2>&1 | tee /tmp/bob.log
+```
+
+---
+
+## 7. Le NAS distant
+
+### 7.1 Résolution de chemin
+
+`fichiers::resoudre(racine, cwd, chemin)` :
+
+1. Normalise le chemin virtuel (résout `.`, `..`, `//`)
+2. Vérifie la **blacklist** (`.ssh`, `.gnupg`, etc.)
+3. Construit le chemin réel : `racine.join(rel)`
+4. Vérifie qu'on **reste sous la racine** (canonicalisation)
+
+**⚠️ Important** : la blacklist est **en dur** dans `fichiers.rs` (ligne ~20). Ne pas la retirer.
+
+### 7.2 Opérations supportées
+
+| Op | Description |
+|---|---|
+| `cat` | Affiche le fichier (tronqué à 100 Ko) |
+| `head <n>` | N premières lignes |
+| `stat` | Métadonnées (type, taille, mtime) |
+| `mkdir` | Crée un dossier |
+| `rm` | Supprime un fichier |
+| `rmdir` | Supprime un dossier récursivement |
+| `touch` | Crée un fichier vide |
+| `mv <src> <dst>` | Déplace/renomme |
+| `cp <src> <dst>` | Copie |
+
+**Implémentation** : `fichiers::executer_op(racine, cwd, op, chemin, arg)` retourne `(ok, message, sortie)`.
+
+---
+
+## 8. Points d'attention et pièges
+
+### 8.1 Ne PAS modifier `CHUNK_SIZE` sans tester
+
+- **1 Mo** : actuel, fiable (90-99 Mo/s)
+- **2 Mo** : deadlock observé (avant les fixes)
+- **4 Mo** : possible **après** les fixes, mais à tester
+- **8 Mo+** : risque de latence, à tester
+
+### 8.2 Ne PAS retirer `sync_channel(32)`
+
+Sans buffer, `hash_tx.send()` bloque le runtime → deadlock. **Toujours** `sync_channel`.
+
+### 8.3 Ne PAS retirer `block_in_place`
+
+Sans `block_in_place`, `hash_tx.send()` bloque **tous** les workers Tokio. **Toujours** `block_in_place` pour le fallback.
+
+### 8.4 Ne PAS faire `wg.shutdown().await` dans le writer task
+
+Le writer task doit **juste sortir** de sa boucle. La fermeture est gérée par la boucle principale (fix B).
+
+### 8.5 Ne PAS mettre `recevoir_fichier_raw` dans le `select!`
+
+Conflit d'emprunt sur `r` et `w`. **Toujours** `BoucleAction::Raw` + `match action`.
+
+### 8.6 `rustyline` + redirection = crash
+
+Si tu veux rediriger, utilise `script`, pas `tee`.
+
+### 8.7 Les warnings `unused` ne sont pas bloquants
+
+- `unused import: blake3::Hasher as Blake3` (serveur.rs) — à nettoyer
+- `unused variable: hash` (client.rs:390, serveur.rs:610) — à renommer `hash: _`
+- `unused variable: cmd_tx` (repl.rs:1066, 1167) — doublon à nettoyer
+
+---
+
+## 9. État actuel et prochaines étapes
+
+### 9.1 État stable (2025-12-05)
+
+| Élément | Statut |
+|---|---|
+| Compilation | ✅ `Finished` |
+| Transfert RAW | ✅ 90-99 Mo/s fiable |
+| Transfert bincode (fallback) | ✅ 77 Mo/s |
+| Hash vérifié | ✅ |
+| Deadlock | ✅ Résolu (3 fixes) |
+| Session stable après transfert | ✅ |
+| Chat / LS / FS ops | ✅ |
+| Bilan côté récepteur | ❌ **Manquant** (à ajouter) |
+| Bilan côté émetteur | ✅ |
+
+### 9.2 Backups disponibles
+
+- `backups/core-20261205-025429/` — **état stable actuel** (avec 3 fixes)
+- `backups/core-20261205-025429/transfert-core/src/*.bak-*` — backups intermédiaires
+
+**⚠️ Toujours** faire un backup complet avant de modifier le core.
+
+### 9.3 Prochaines étapes suggérées
+
+**Priorité 1 — Bilan côté récepteur** (5 min)
+
+Ajouter un `eprintln!` dans `recevoir_fichier_raw` **avant** le `tx_msg.send` :
+
+```rust
+eprintln!(
+    "[{}] ✅ réception RAW terminée : {} ({}) en {:.2}s ({:.1} Mo/s)",
+    horodatage(), nom, format_taille(taille), secs, debit
+);
+```
+
+**Priorité 2 — Optimisation du débit** (30 min)
+
+1. `CHUNK_SIZE` = 4 Mo (tester la stabilité)
+2. Buffers TCP 4 Mo dans `transport.rs`
+3. No-TLS loopback (flag `--no-tls`)
+
+**Objectif** : 150-200 Mo/s.
+
+**Priorité 3 — Nettoyage** (15 min)
+
+- Retirer warnings (`unused import`, `unused variable`)
+- Corriger commentaire `CHUNK_SIZE` (dit 2 Mo, est 1 Mo)
+- Nettoyer le doublon `cmd_tx` dans `repl.rs`
+
+---
+
+## 10. Tests de non-régression
+
+À exécuter **après chaque modification** :
+
+```bash
+# 1. Compilation
+cargo check -p transfert-core 2>&1 | tail -3
+cargo build --release -p transfert-daemon 2>&1 | tail -3
+
+# 2. Transfert de base (1.2 Go)
+# Terminal 1
+./target/release/transfert-daemon run --pseudo bob --port 8443
+
+# Terminal 2
+./target/release/transfert-daemon run --pseudo alice --port 8444
+
+# Dans alice : scan → chat <id> → envoie /home/ornel/mp4.mp4
+
+# 3. Vérifier
+# - ✅ envoi RAW v2 côté émetteur
+# - 📎 fichier reçu côté récepteur (via message)
+# - Barres jusqu'à 100%
+# - Session stable après transfert
+```
+
+---
+
+## 11. Glossaire
+
+| Terme | Définition |
+|---|---|
+| **Raw** | Transfert binaire brut, sans bincode par chunk (chemin chaud) |
+| **Bincode** | Protocole de sérialisation utilisé pour les `Message` |
+| **Fallback** | Chemin de secours (bincode) si le raw échoue |
+| **Pair** | Autre instance FastShare sur le réseau |
+| **Session** | Connexion TLS établie entre deux pairs |
+| **NAS** | Partage de fichiers (listing, get, fs ops) |
+| **Offres** | Bitflags `nas` et `transfert` (ce qu'un pair partage) |
+| **Intent** | Demande de permission (`chat`, `transfert`, `periph`) |
+| **ConnectionPending** | Demande de connexion en attente d'accept/reject |
+| **BoucleAction** | Enum retournée par le `select!` pour dispatcher hors `select!` |
+| **Cmd_tx** | Canal pour envoyer `RawCommand::EnvoyerFichier` |
+| **Tx_msg** | Canal pour envoyer `Message` (chat, ls, fs ops) |
+| **PauseState** | État de pause partagé (atomics) |
+| **CancellationToken** | Token d'annulation (tokio-util) |
+
+---
+
+## 12. Contact / Auteur
+
+Ce core a été conçu par itérations successives (voir backups). Les décisions de conception sont documentées dans ce fichier.
+
+**Pour toute modification** :
+1. Lire ce fichier
+2. Faire un backup complet du core
+3. Modifier **un fichier à la fois**
+4. Tester après chaque modification (voir §10)
+5. Mettre à jour ce fichier si l'architecture change
+
+---
+
+*Fin de la documentation.*
+```
+
+---
+
+## Comment l'utiliser
+
+```bash
+cd ~/Projets/fastshare-TCP
+
+# Créer le fichier
+cat > CORE.md << 'MARKDOWN_EOF'
+(coller tout le contenu ci-dessus)
+MARKDOWN_EOF
+
+# Vérifier
+wc -l CORE.md
+head -20 CORE.md
+```
+
+**Colle-moi la sortie de `wc -l CORE.md`.** Si c'est ~450 lignes, le fichier est complet.
+
+---
+
+## Ce que ce fichier documente
+
+1. **Vue d'ensemble** — structure du workspace
+2. **Architecture des sessions** — modèle symétrique, handshake TLS, `SessionHandle`
+3. **Protocole wire** — format bincode, tous les messages, double rôle `FichierDemande`
+4. **Transfert RAW** — pipeline, 3 fixes critiques, zero-copy, fallback bincode
+5. **Boucles principales** — `BoucleAction`, pourquoi hors `select!`, writer task, fix B
+6. **REPL** — deux chemins, bug `cmd_tx`, rustyline + tee
+7. **NAS distant** — résolution, blacklist, opérations
+8. **Points d'attention** — 7 pièges à éviter
+9. **État actuel** — ce qui marche, ce qui manque, prochaines étapes
+10. **Tests de non-régression** — commandes exactes
+11. **Glossaire** — tous les termes techniques
+
+**N'importe quelle IA peut lire ce fichier et comprendre le core en 10 minutes.** Les décisions de conception (pourquoi 1 Mo, pourquoi `sync_channel`, pourquoi `block_in_place`, pourquoi `BoucleAction`) sont documentées avec leur justification.
+
+**Colle-moi `wc -l CORE.md` et on continue avec le fix du bilan côté récepteur.**
