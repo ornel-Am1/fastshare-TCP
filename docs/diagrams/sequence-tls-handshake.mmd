@@ -1,0 +1,24 @@
+sequenceDiagram
+    autonumber
+    participant CL as Client
+    participant NET as Réseau
+    participant SV as Serveur
+
+    CL->>CL: generer_identite_tls() → cert+cle
+    SV->>SV: generer_identite_tls() → cert+cle
+
+    CL->>NET: TCP SYN
+    NET->>SV: accept()
+
+    rect rgba(200,220,255,0.15)
+        Note over CL,SV: Handshake TLS mutuel
+        CL->>SV: ClientHello (versions, suites)
+        SV-->>CL: ServerHello + Certificat auto-signé
+        SV-->>CL: CertificateRequest
+        CL->>CL: vérifie cert serveur (accepte tout)
+        CL-->>SV: Certificat client + Finished
+        SV->>SV: vérifie cert client (accepte tout)
+        SV-->>CL: Finished
+    end
+
+    Note over CL,SV: Tunnel chiffré prêt

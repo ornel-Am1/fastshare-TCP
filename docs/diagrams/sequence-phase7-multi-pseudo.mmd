@@ -1,0 +1,41 @@
+sequenceDiagram
+    autonumber
+    participant T1 as Alice #1 (T1)
+    participant T2 as Alice #2 (T2)
+    participant T3 as Bob (T3)
+
+    Note over T1: compte creer --pseudo alice --mdp m1
+    Note over T1: discovery_id : a1b2c3d4...
+    T1->>T1: run --pseudo alice
+    T1->>T1: broadcast FASTSHARE_V2|inst|a1b2c3d4|alice|8443
+
+    Note over T2: compte creer --pseudo alice --mdp m2
+    Note over T2: discovery_id : e5f6a7b8...
+    T2->>T2: run --pseudo alice
+    T2->>T2: broadcast FASTSHARE_V2|inst|e5f6a7b8|alice|8443
+
+    rect rgba(200,220,255,0.15)
+        Note over T3: scan
+        T3->>T1: recv announce
+        T3->>T2: recv announce
+        Note over T3: 2 pairs distincts
+        T3->>T3: alice (a1b2c3d4) @ ...
+        T3->>T3: alice (e5f6a7b8) @ ...
+    end
+
+    rect rgba(255,220,220,0.15)
+        Note over T3: ping --pseudo alice (ambigu)
+        T3->>T3: sélection : 2 candidats
+        T3-->>T3: ❌ ambiguïté — préciser --discovery-id
+    end
+
+    rect rgba(200,255,220,0.15)
+        Note over T3: ping --discovery-id a1b2c3d4 (ciblé)
+        T3->>T1: TLS handshake + cert
+        T1->>T1: vérifie cert
+        alt comptes identiques
+            T1-->>T3: ✅ identité vérifiée
+        else comptes différents
+            T1-->>T3: ❌ identité REJETÉE
+        end
+    end

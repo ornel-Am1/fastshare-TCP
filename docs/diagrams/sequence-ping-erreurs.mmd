@@ -1,0 +1,40 @@
+sequenceDiagram
+    autonumber
+    participant U as Utilisateur
+    participant M as main.rs
+    participant CL as client
+    participant SV as serveur
+
+    alt Pair introuvable au scan
+        U->>M: ping --pseudo inconnu
+        M->>M: scan → pas de "inconnu"
+        M-->>U: Err "pair 'inconnu' introuvable"
+    end
+
+    alt Timeout de connexion
+        U->>M: ping --pseudo alice (alice firewalled)
+        M->>CL: ping(addr, 5s)
+        CL->>SV: TcpStream::connect
+        Note over CL,SV: aucun SYN-ACK (firewall)
+        CL-->>M: Err TimedOut après 5s
+        M-->>U: Err "connect timeout"
+    end
+
+    alt Réponse invalide
+        U->>M: ping --pseudo alice (autre service)
+        M->>CL: ping(addr, 5s)
+        CL->>SV: "hello\n"
+        SV-->>CL: "HTTP/1.1 400 Bad Request\n"
+        CL->>CL: read_line() → mauvais contenu
+        CL-->>M: Err(InvalidData)
+        M-->>U: Err "réponse inattendue : HTTP/1.1…"
+    end
+
+    alt Timeout de lecture
+        U->>M: ping --pseudo alice (serveur muet)
+        M->>CL: ping(addr, 5s)
+        CL->>SV: "hello\n"
+        Note over CL,SV: serveur reçoit mais ne répond pas
+        CL-->>M: Err TimedOut après 5s
+        M-->>U: Err "read timeout"
+    end

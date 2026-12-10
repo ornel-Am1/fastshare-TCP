@@ -1,0 +1,21 @@
+sequenceDiagram
+    autonumber
+    participant ATT as Attaquant
+    participant SV as serveur Alice
+    participant CO as Compte
+
+    Note over ATT: Attaquant prétend être alice<br/>mais n'a PAS sa clé privée
+
+    ATT->>CO: forge un CertificatDevice
+    CO->>CO: device_pubkey arbitraire
+    CO->>CO: account_id = celui d'alice (visible en mDNS)
+    CO->>CO: signature = 64 octets aléatoires
+    ATT->>SV: TLS handshake (accepté, cert TLS auto-signé)
+    ATT->>SV: Message::Certificat { cert: forgé }
+    SV->>SV: verifier_certificat(&cert, &cle_pub_alice)
+    SV->>SV: SHA256(cle_pub_alice)[..16] == cert.account_id ✓
+    SV->>SV: verify(signature, cle_pub_alice)
+    SV->>SV: ❌ signature ne correspond PAS
+    SV-->>ATT: CertificatResultat { ok: false }
+    SV->>ATT: close
+    Note over ATT: ⛔ Rejeté — l'attaquant ne peut<br/>pas forger sans la clé privée

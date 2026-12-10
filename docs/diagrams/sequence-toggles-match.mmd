@@ -1,0 +1,13 @@
+sequenceDiagram
+    autonumber
+    participant A as Alice (serveur)
+    participant B as Bob (client)
+
+    Note over A: share nas on<br/>share transfert on
+    Note over B: share nas off<br/>share transfert on
+
+    B->>A: TLS + Cert + OffresClient{nas:false, transfert:true}
+    A->>A: intersection :
+    Note right of A: accorde_nas = true && false = false<br/>accorde_transfert = true && true = true
+    A-->>B: OffresServeur{nas:true, transfert:true, accorde_nas:false, accorde_transfert:true}
+    Note over B: ✅ Bob peut utiliser Transfert d'Alice<br/>❌ Bob n'a pas accès au NAS

@@ -1,0 +1,22 @@
+sequenceDiagram
+    autonumber
+    participant A as Alice (serveur)
+    participant PA as pairs.json (Alice)
+    participant B as Bob (client)
+
+    Note over A: pairs.json contient<br/>bob : nas=false, transfert=true
+
+    B->>A: Hello{cert, discovery_id, je_donne_nas, je_donne_transfert}
+    A->>A: verifier_certificat(cert) → account_id
+    A->>PA: obtenir(account_id)
+
+    alt pair inconnu
+        PA-->>A: None
+        A-->>B: PairInconnu
+        Note over B: ❌ Alice ne me connaît pas
+    else pair connu
+        PA-->>A: PairEntry{nas, transfert}
+        A->>A: accorde_nas = entry.nas && client.nas<br/>accorde_transfert = entry.transfert && client.transfert
+        A-->>B: Accueil{accorde_nas, accorde_transfert}
+        Note over B: ✅ accès selon intersection
+    end

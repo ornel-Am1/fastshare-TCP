@@ -1,0 +1,17 @@
+sequenceDiagram
+    autonumber
+    participant A as Alice (serveur)
+    participant B as Bob (client)
+
+    Note over A: share nas on<br/>share transfert off
+    Note over B: share nas off<br/>share transfert on
+
+    A->>A: annonce V3 (nas=1, transfert=0)
+    B->>B: annonce V3 (nas=0, transfert=1)
+
+    B->>A: TLS + Cert + OffresClient{nas:false, transfert:true}
+    A->>A: vérif Ed25519 ✓
+    A->>A: intersection :
+    Note right of A: accorde_nas = locaux.nas && client.nas = false<br/>accorde_transfert = locaux.transfert && client.transfert = false
+    A-->>B: OffresServeur{nas:true, transfert:false, accorde_nas:false, accorde_transfert:false}
+    Note over B: ❌ rien accordé (pas de toggle commun ON)

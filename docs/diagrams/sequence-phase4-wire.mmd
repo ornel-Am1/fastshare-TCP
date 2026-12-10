@@ -1,0 +1,22 @@
+sequenceDiagram
+    autonumber
+    participant CL as Client
+    participant NET as TCP stream
+    participant SV as Serveur
+
+    Note over CL,SV: Chaque message = 2 writes
+
+    CL->>CL: Message::Ping { seq: 1 }
+    CL->>CL: serde_json::to_vec → b'{"type":"Ping","seq":1}'
+    Note right of CL: 22 octets
+
+    CL->>NET: write(&22u32.to_be_bytes())  // [00 00 00 16]
+    CL->>NET: write(b'{"type":"Ping","seq":1}')
+    Note over NET: Flux TCP :<br/>00 00 00 16 7B 22 74 79 70 65 22 ...
+
+    NET->>SV: read_exact(4) → [00 00 00 16]
+    SV->>SV: len = u32::from_be_bytes → 22
+    NET->>SV: read_exact(22) → JSON bytes
+    SV->>SV: serde_json::from_slice → Message::Ping
+
+    Note over SV: Si len > 1 MiB → erreur (DoS refusé)

@@ -1,0 +1,12 @@
+[package]
+name = "fastshare-daemon"
+version = "0.1.0"
+edition = "2021"
+description = "Démon FastShare : FUSE, état partagé, socket Unix"
+
+[[bin]]
+name = "fastshare-daemon"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }

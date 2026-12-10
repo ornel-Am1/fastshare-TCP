@@ -1,0 +1,35 @@
+# Build / dépendances
+node_modules/
+dist/
+build/
+target/
+*.o
+*.exe
+bin/
+obj/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Logs & temporaires
+*.log
+tmp/
+.DS_Store
+
+# Environnement
+.env
+.env.local
+
+# Python (si applicable)
+__pycache__/
+*.pyc
+venv/
+.venv/
+EOF
+.backups/
+**/.backup-*/
+**/.backups/
+*.bak
+*.bak2

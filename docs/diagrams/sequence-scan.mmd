@@ -1,0 +1,26 @@
+sequenceDiagram
+    autonumber
+    participant U as Utilisateur
+    participant M as main.rs
+    participant V as visibilite
+    participant S as UdpSocket
+    participant R as Réseau LAN
+
+    U->>M: scan --duree 5
+    M->>V: scanner(5s)
+    V->>V: bind_udp_reuse(54321)
+    V->>V: deadline = now + 5s
+
+    loop tant que now < deadline
+        V->>S: timeout(200ms, recv_from)
+        alt reçu
+            S-->>V: (n, addr)
+            V->>V: parser
+            alt valide
+                V->>V: pairs.insert
+            end
+        end
+    end
+
+    V-->>M: Vec<Pair>
+    M->>U: liste des pairs

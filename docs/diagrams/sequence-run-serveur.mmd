@@ -1,0 +1,45 @@
+sequenceDiagram
+    autonumber
+    participant U as Utilisateur (Alice)
+    participant M as main.rs
+    participant V as visibilite
+    participant SV as serveur
+    participant L as TcpListener
+    participant CL as client (Bob)
+
+    U->>M: run --pseudo alice --port 8443
+
+    par Annonce UDP (arrière-plan)
+        M->>V: demarrer_annonce("alice", 8443)
+        V-->>M: VisibiliteHandle + Receiver
+        loop toutes les 2s
+            V->>V: send_to(broadcast)
+        end
+    and Serveur TCP (arrière-plan)
+        M->>SV: demarrer(8443)
+        SV->>L: std::net::TcpListener::bind
+        L-->>SV: listener
+        SV->>L: set_nonblocking(true)
+        SV->>SV: local_addr() → port effectif
+        SV->>SV: tokio::spawn(accept-loop)
+        SV-->>M: ServeurHandle { port }
+    end
+
+    M->>U: "▶ 'alice' actif<br/>Annonce UDP : 8443<br/>Serveur TCP : 8443"
+
+    Note over SV,CL: Attente de connexions
+
+    CL->>L: TCP SYN
+    L->>SV: accept() → (stream, addr)
+    SV->>SV: tokio::spawn(gerer_connexion)
+    SV->>SV: stream.into_split()
+    SV->>SV: read_line() → "hello"
+    SV->>U: "[serveur] {addr} → hello"
+    SV->>CL: write("hello from server\n")
+    SV->>CL: shutdown()
+
+    Note over SV,CL: Chaque connexion est indépendante<br/>(une tâche par client)
+
+    U->>M: Ctrl-C
+    M->>V: vis_handle.arreter()
+    M->>SV: srv.arreter()

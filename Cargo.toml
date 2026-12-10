@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/fastshare-core",
+    "crates/fastshare-daemon",
+    "crates/fastshare-cli",
+]

@@ -1,0 +1,37 @@
+sequenceDiagram
+    autonumber
+    participant CL as Client
+    participant NET as Réseau
+    participant SV as Serveur
+
+    alt Longueur > TAILLE_MAX (DoS)
+        CL->>SV: write([0xFF FF FF FF][...])
+        SV->>SV: len = 4 294 967 295 > 1 MiB
+        SV-->>CL: close()
+        Note over SV: refus avant allocation
+    end
+
+    alt Longueur = 0 (message vide)
+        CL->>SV: write([00 00 00 00])
+        SV->>SV: len = 0 → invalide
+        SV-->>CL: close()
+    end
+
+    alt JSON invalide
+        CL->>SV: write([00 00 00 05]["nope"])
+        SV->>SV: serde_json::from_slice → Err
+        SV-->>CL: close()
+    end
+
+    alt Type inconnu
+        CL->>SV: write([...]{"type":"Unknown"})
+        SV->>SV: serde_json::from_slice → Err
+        SV-->>CL: close()
+    end
+
+    alt Timeout lecture
+        CL->>SV: write Ping
+        Note over SV: ne répond pas
+        CL->>CL: timeout 5s
+        CL-->>CL: Err "read timeout"
+    end

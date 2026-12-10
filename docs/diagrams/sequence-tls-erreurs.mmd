@@ -1,0 +1,25 @@
+sequenceDiagram
+    autonumber
+    participant CL as Client
+    participant SV as Serveur
+
+    alt Serveur non-TLS (ancien phase 4)
+        CL->>SV: ClientHello
+        SV-->>CL: [len][JSON] (pas du TLS)
+        CL->>CL: erreur handshake
+        CL-->>CL: Err TLS
+    end
+
+    alt Client non-TLS
+        SV->>CL: ServerHello
+        CL-->>SV: JSON ping
+        SV->>SV: erreur handshake
+        SV-->>CL: close
+    end
+
+    alt Timeout handshake
+        CL->>SV: ClientHello
+        Note over SV: ne répond pas
+        CL->>CL: timeout 5s
+        CL-->>CL: Err "TLS handshake timeout"
+    end

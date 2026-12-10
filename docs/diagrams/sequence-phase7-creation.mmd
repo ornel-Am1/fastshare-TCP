@@ -1,0 +1,38 @@
+sequenceDiagram
+    autonumber
+    participant U as Utilisateur
+    participant M as main
+    participant V as visibilite
+    participant ID as identite
+    participant ST as stockage
+    participant FS as Disque
+
+    U->>M: compte creer --pseudo alice --mdp m1 [--force]
+
+    rect rgba(255,240,200,0.15)
+        Note over M,V: Anti-duplication cas 3 (warning LAN)
+        M->>V: scanner(2s)
+        V-->>M: Vec<Pair>
+        alt un pair 'alice' existe
+            M->>U: ⚠️ un pair 'alice' existe déjà (warning)
+        end
+    end
+
+    M->>ID: SigningKey::generate() → cle_compte
+    M->>ID: DiscoveryId::random()
+    M->>ID: SigningKey::generate() → device_primaire
+
+    rect rgba(255,220,220,0.15)
+        Note over ST,FS: Anti-duplication cas 1&2 (--force)
+        M->>ST: sauvegarder_compte(...)
+        alt chemin existe ET !force
+            ST-->>M: Err "existe déjà — utilise --force"
+            M-->>U: ❌ refus
+        else
+            ST->>ST: Argon2id(mdp, salt) → KEK
+            ST->>ST: ChaCha20(KEK, cle_privee, AAD=header)
+            ST->>FS: write(.tmp) + sync + rename
+            ST-->>M: Ok
+            M-->>U: ✅ compte créé (account_id, discovery_id)
+        end
+    end

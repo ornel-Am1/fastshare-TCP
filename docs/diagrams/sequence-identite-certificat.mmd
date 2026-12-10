@@ -1,0 +1,48 @@
+sequenceDiagram
+    autonumber
+    participant AL as Alice (serveur)
+    participant CO as Compte
+    participant AP as Appareil
+    participant BO as Bob (client)
+    participant SV as serveur
+    participant CL as client
+
+    Note over AL: Démarrage
+    AL->>CO: Compte::creer("alice")
+    CO->>CO: SigningKey::generate()
+    CO->>CO: account_id = SHA256(pub)[..16]
+    AL->>AP: Appareil::generer(&compte)
+    AP->>AP: device_keypair = generate()
+    AP->>CO: compte.certifier_appareil(device_pub)
+    CO->>CO: signature = sign(PREFIXE + device_id + account_id + device_pub)
+    AP-->>AL: certificat
+
+    Note over BO: Démarrage
+    BO->>CO: Compte::creer("bob")
+    CO-->>BO: compte
+    BO->>AP: Appareil::generer(&compte)
+    AP-->>BO: appareil
+
+    BO->>CL: ping(alice.addr, &compte_bob, &appareil_bob)
+    CL->>SV: TLS handshake
+    SV-->>CL: tunnel établi
+
+    rect rgba(200,220,255,0.15)
+        Note over CL,SV: Envoi du certificat
+        CL->>SV: Message::Certificat { cert: bob_cert }
+        SV->>SV: verifier_certificat(&cert, &compte.cle_publique)
+        SV->>SV: SHA256(cle_pub_serveur)[..16] == cert.account_id ?
+        SV->>SV: verify(cert.signature, cle_pub_serveur)
+    end
+
+    alt compte_bob.account_id == compte_alice.account_id
+        SV->>SV: ✅ même compte → mode NAS (phase suivante)
+        SV-->>CL: CertificatResultat { ok: true }
+        CL->>SV: Ping
+        SV-->>CL: Pong
+        Note over BO,AL: ✅ Identité prouvée
+    else compte différent
+        SV->>SV: ⚠️ compte différent (phase suivante : mode Transfert)
+        SV-->>CL: CertificatResultat { ok: false, message: "identité non reconnue" }
+        CL-->>BO: Err "identité REJETÉE"
+    end

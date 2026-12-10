@@ -1,0 +1,43 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "FastShare",
+  "version": "1.0.0",
+  "identifier": "com.fastshare.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "FastShare",
+        "width": 1280,
+        "height": 800,
+        "resizable": true,
+        "minWidth": 640,
+        "minHeight": 480,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    },
+    "withGlobalTauri": true
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "Utility",
+    "shortDescription": "Partage P2P s\u00e9curis\u00e9 sur r\u00e9seau local",
+    "longDescription": "FastShare \u2014 Application de partage de fichiers P2P sur r\u00e9seau local. Chat chiffr\u00e9 TLS + Ed25519, transferts rapides, NAS distribu\u00e9. Aucun serveur central, aucune donn\u00e9e dans le cloud."
+  }
+}
