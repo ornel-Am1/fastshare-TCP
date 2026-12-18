@@ -51,6 +51,20 @@
  */
 
 // ════════════════════════════════════════════════════════════
+// Arborescence locale (sélection partielle avant envoi)
+// ════════════════════════════════════════════════════════════
+
+/**
+ * Entrée d'un dossier local, renvoyée par `lister_arborescence`.
+ * @typedef {Object} EntreeLocale
+ * @property {string} chemin      Chemin absolu
+ * @property {string} relatif     Chemin relatif à la racine (séparateur « / »)
+ * @property {string} nom
+ * @property {boolean} est_dossier
+ * @property {number} taille
+ */
+
+// ════════════════════════════════════════════════════════════
 // Paires (découverte réseau)
 // ════════════════════════════════════════════════════════════
 
@@ -141,8 +155,17 @@
  * @property {string} pair_pseudo
  * @property {"envoi" | "reception"} sens
  * @property {"actif" | "termine" | "annule" | "pause"} etat
- * @property {number} [vitesse_mbs]
- * @property {string} [hash_ok]
+ * @property {string} [chemin]        chemin local (envoi initié ou réception)
+ * @property {boolean} [estDossier]
+ * @property {boolean} [placeholder]  ligne provisoire en attente du backend
+ * @property {number} [vitesse_bps]   débit instantané lissé (octets/s)
+ * @property {number} [mesureAt]      horodatage de la dernière mesure
+ * @property {number} [startedAt]     horodatage de création
+ * @property {number} [at]            horodatage de fin
+ * @property {boolean} [ok]           succès (transferts terminés)
+ * @property {boolean} [hash_ok]      intégrité vérifiée (réception)
+ * @property {string} [erreur]
+ * @property {number} [vitesse_mbs]   ancien champ (compatibilité)
  */
 
 // ════════════════════════════════════════════════════════════

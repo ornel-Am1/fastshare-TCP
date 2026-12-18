@@ -653,7 +653,7 @@ pub fn dossier_compte(account_id: &AccountId) -> PathBuf {
 /// Chemin de la BD d'état pour un compte :
 /// `~/.fastshare/comptes/<hex8>/state.db`.
 pub fn chemin_etat_pour_compte(account_id: &AccountId) -> PathBuf {
-    dossier_compte(account_id).join("state.db")
+    crate::paths::state_db(account_id)
 }
 
 fn maintenant_epoch() -> i64 {
@@ -758,6 +758,7 @@ adresse          TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_account ON sessions(account_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_device  ON sessions(account_id, device_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_device_only ON sessions(device_id);
 
 CREATE TABLE IF NOT EXISTS transferts (
     transfer_id     BLOB PRIMARY KEY,

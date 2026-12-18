@@ -21,10 +21,7 @@ pub struct CompteInfo {
 }
 
 fn dossier_comptes() -> PathBuf {
-    std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join(".fastshare")
+    fastshare_core::paths::data_dir()
 }
 
 /// Liste les comptes existants dans `~/.fastshare/*.trfcompte`.

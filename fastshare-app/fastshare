@@ -1,0 +1,354 @@
+#!/usr/bin/env bash
+# ════════════════════════════════════════════════════════════════
+#  fastshare — Lanceur CLI / Tauri / Multi-instance
+#  ⚠️  Ne ferme JAMAIS le terminal — boucle infinie jusqu'à 'q'
+# ════════════════════════════════════════════════════════════════
+
+cd "$(dirname "$(readlink -f "$0")")" 2>/dev/null || {
+    echo "❌ Impossible de trouver le dossier du script"
+    read -r -p "Entrée pour fermer…" _
+    exit 1
+}
+
+# ─── Couleurs ───
+C_RESET=$'\033[0m'
+C_DIM=$'\033[2m'
+C_BOLD=$'\033[1m'
+C_CYAN=$'\033[36m'
+C_GREEN=$'\033[32m'
+C_YELLOW=$'\033[33m'
+C_RED=$'\033[31m'
+
+# ─── Chemins ───
+APP_DIR="$(pwd)"
+CLI_BIN="./target/release/fastshare"
+TAURI_BIN="./src-tauri/target/release/fastshare-app"
+LOG_DIR="/tmp/fastshare-logs"
+mkdir -p "$LOG_DIR" 2>/dev/null
+
+# ─── Options ───
+DEBUG=${FASTSHARE_DEBUG:-0}
+INSTANCE=${FASTSHARE_INSTANCE:-0}
+
+# ─── Helpers ───
+say()  { echo -e "  ${C_DIM}$*${C_RESET}"; }
+info() { echo -e "  ${C_CYAN}▶${C_RESET} $*"; }
+ok()   { echo -e "  ${C_GREEN}✓${C_RESET} $*"; }
+warn() { echo -e "  ${C_YELLOW}⚠${C_RESET} $*"; }
+err()  { echo -e "  ${C_RED}✗${C_RESET} $*"; }
+
+pause() {
+    echo ""
+    printf '  %s↩  Appuie sur Entrée pour revenir au menu…%s' "$C_DIM" "$C_RESET"
+    read -r _
+}
+
+spinner() {
+    local pid=$1
+    local delay=0.1
+    local spin='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
+    local i=0
+    while kill -0 "$pid" 2>/dev/null; do
+        i=$(( (i+1) % ${#spin} ))
+        printf "\r  ${C_CYAN}${spin:$i:1}${C_RESET} %s" "$2"
+        sleep $delay
+    done
+    printf "\r"
+}
+
+build_with_progress() {
+    local label="$1"
+    shift
+    local log_file="$LOG_DIR/build-$(date +%Y%m%d-%H%M%S).log"
+
+    info "Compilation : $label"
+    echo -e "  ${C_DIM}Logs : $log_file${C_RESET}"
+    echo ""
+
+    "$@" > "$log_file" 2>&1 &
+    local build_pid=$!
+    spinner "$build_pid" "Compilation en cours…"
+    wait $build_pid 2>/dev/null
+    local rc=$?
+
+    if [ $rc -eq 0 ]; then
+        local compiled=$(grep -c "^   Compiling" "$log_file" 2>/dev/null || echo "0")
+        local warnings=$(grep -c "^warning" "$log_file" 2>/dev/null || echo "0")
+        local finished=$(grep "^    Finished" "$log_file" | tail -1 || echo "")
+        ok "Compilation terminée"
+        [ "$compiled" -gt 0 ] && echo -e "    ${C_DIM}Créés/modifiés : $compiled${C_RESET}"
+        [ "$warnings" -gt 0 ] && echo -e "    ${C_YELLOW}Warnings : $warnings${C_RESET}"
+        [ -n "$finished" ] && echo -e "    ${C_DIM}$finished${C_RESET}"
+        return 0
+    else
+        err "Compilation échouée (code $rc)"
+        echo ""
+        echo -e "  ${C_RED}Dernières lignes :${C_RESET}"
+        tail -30 "$log_file" | sed 's/^/    /'
+        return 1
+    fi
+}
+
+needs_rebuild() {
+    local target="$1"
+    [ ! -f "$target" ] && return 0
+    for dir in "../crates" "src-tauri"; do
+        [ ! -d "$dir" ] && continue
+        local newer=$(find "$dir" -name "*.rs" -newer "$target" 2>/dev/null | head -1)
+        [ -n "$newer" ] && return 0
+    done
+    return 1
+}
+
+build_cli()   { build_with_progress "CLI (fastshare)" cargo build --release --bin fastshare; }
+build_tauri() { build_with_progress "Tauri (fastshare-app)" cargo build --release --manifest-path src-tauri/Cargo.toml; }
+
+run_cli() {
+    echo ""
+    if needs_rebuild "$CLI_BIN"; then
+        build_cli || { pause; return; }
+    else
+        ok "CLI déjà à jour"
+    fi
+
+    echo ""
+    info "Lancement du CLI (debug: $DEBUG)"
+    echo -e "  ${C_DIM}────────────────────────────────────────${C_RESET}"
+    echo ""
+
+    local env_vars=(
+        "FASTSHARE_DATA_DIR=$HOME/.fastshare-instance-$INSTANCE"
+        "FASTSHARE_PORT=$((8443 + INSTANCE))"
+    )
+    [ "$DEBUG" = "1" ] && env_vars+=("FASTSHARE_DEBUG=1" "RUST_LOG=debug")
+
+    set +e
+    env "${env_vars[@]}" "$CLI_BIN" run 2>&1 | tee "$LOG_DIR/cli.log"
+    local rc=${PIPESTATUS[0]}
+    set -e
+
+    echo ""
+    [ $rc -eq 0 ] && ok "CLI terminé normalement" || warn "CLI terminé avec code $rc"
+    pause
+}
+
+run_tauri_dev() {
+    echo ""
+    info "Lancement de Tauri en mode dev (hot-reload)"
+    echo -e "  ${C_DIM}────────────────────────────────────────${C_RESET}"
+    echo ""
+
+    local port=$((1420 + INSTANCE))
+    if lsof -ti :$port > /dev/null 2>&1; then
+        warn "Port Vite $port déjà utilisé"
+        echo -e "    ${C_DIM}Tue-le avec : lsof -ti :$port | xargs kill -9${C_RESET}"
+        pause
+        return
+    fi
+
+    local env_vars=(
+        "VITE_PORT=$port"
+        "FASTSHARE_DATA_DIR=$HOME/.fastshare-instance-$INSTANCE"
+        "FASTSHARE_PORT=$((8443 + INSTANCE))"
+    )
+    [ "$DEBUG" = "1" ] && env_vars+=("FASTSHARE_DEBUG=1" "RUST_LOG=debug")
+
+    echo -e "  ${C_DIM}Ctrl+C pour arrêter Tauri et revenir au menu${C_RESET}"
+    echo ""
+
+    set +e
+    env "${env_vars[@]}" cargo tauri dev 2>&1 | tee "$LOG_DIR/tauri-dev.log"
+    local rc=${PIPESTATUS[0]}
+    set -e
+
+    echo ""
+    [ $rc -eq 0 ] && ok "Tauri dev terminé" || warn "Tauri dev terminé avec code $rc"
+    pause
+}
+
+run_tauri_release() {
+    echo ""
+    if needs_rebuild "$TAURI_BIN"; then
+        build_tauri || { pause; return; }
+    else
+        ok "Tauri déjà à jour"
+    fi
+
+    if [ ! -f "$TAURI_BIN" ]; then
+        err "Binaire introuvable : $TAURI_BIN"
+        pause
+        return
+    fi
+
+    echo ""
+    info "Lancement de Tauri (release, debug: $DEBUG)"
+    echo -e "  ${C_DIM}────────────────────────────────────────${C_RESET}"
+    echo ""
+
+    local env_vars=(
+        "FASTSHARE_DATA_DIR=$HOME/.fastshare-instance-$INSTANCE"
+        "FASTSHARE_PORT=$((8443 + INSTANCE))"
+    )
+    [ "$DEBUG" = "1" ] && env_vars+=("FASTSHARE_DEBUG=1" "RUST_LOG=debug")
+
+    echo -e "  ${C_DIM}Ctrl+C pour arrêter${C_RESET}"
+    echo ""
+
+    set +e
+    env "${env_vars[@]}" "$TAURI_BIN"
+    local rc=$?
+    set -e
+
+    echo ""
+    ok "Tauri release terminé (code $rc)"
+    pause
+}
+
+run_multi() {
+    local n=${1:-2}
+
+    if [ "$n" -lt 1 ] || [ "$n" -gt 4 ]; then
+        err "Nombre d'instances : 1-4"
+        pause
+        return
+    fi
+
+    echo ""
+    info "Lancement de $n instance(s) en parallèle"
+    echo ""
+
+    for i in $(seq 0 $((n - 1))); do
+        local port=$((1420 + i))
+        if lsof -ti :$port > /dev/null 2>&1; then
+            warn "Port Vite $port déjà utilisé"
+            pause
+            return
+        fi
+    done
+
+    local pids=()
+
+    for i in $(seq 0 $((n - 1))); do
+        local vite_port=$((1420 + i))
+        local app_port=$((8443 + i))
+        local data_dir="$HOME/.fastshare-instance-$i"
+        local log_file="$LOG_DIR/instance-$i.log"
+
+        mkdir -p "$data_dir"
+
+        echo -e "  ${C_CYAN}▶${C_RESET} Instance $i (Vite $vite_port, App $app_port)"
+        echo -e "    ${C_DIM}Data : $data_dir${C_RESET}"
+        echo -e "    ${C_DIM}Logs : $log_file${C_RESET}"
+
+        (
+            cd "$APP_DIR" 2>/dev/null
+            VITE_PORT=$vite_port \
+            FASTSHARE_DATA_DIR=$data_dir \
+            FASTSHARE_PORT=$app_port \
+            cargo tauri dev
+        ) > "$log_file" 2>&1 &
+
+        local pid=$!
+        pids+=($pid)
+        echo -e "    ${C_DIM}PID : $pid${C_RESET}"
+        echo ""
+
+        sleep 3
+    done
+
+    echo ""
+    ok "$n instance(s) lancée(s)"
+    echo ""
+    echo -e "  ${C_DIM}Arrêter :${C_RESET}"
+    echo -e "    ${C_YELLOW}pkill -f 'tauri dev'${C_RESET}"
+
+    pause
+}
+
+show_logs() {
+    echo ""
+    echo -e "  ${C_DIM}Logs disponibles :${C_RESET}"
+    [ -d "$LOG_DIR" ] && ls -lt "$LOG_DIR" 2>/dev/null | head -20 | sed 's/^/    /'
+    echo ""
+    local last=$(ls -t "$LOG_DIR" 2>/dev/null | head -1)
+    [ -n "$last" ] && echo -e "  ${C_DIM}Dernier :${C_RESET} ${C_YELLOW}tail -f $LOG_DIR/$last${C_RESET}"
+    pause
+}
+
+menu() {
+    printf '\n'
+    printf '  %sFastShare%s   %s%s%s\n' "$C_BOLD$C_CYAN" "$C_RESET" "$C_DIM" "$APP_DIR" "$C_RESET"
+    printf '  %s──────────────────────────────────────────%s\n' "$C_DIM" "$C_RESET"
+
+    local cli_state="absent"
+    local tauri_state="absent"
+    [ -f "$CLI_BIN" ] && cli_state="✓"
+    [ -f "$TAURI_BIN" ] && tauri_state="✓"
+
+    local debug_label="off"
+    [ "$DEBUG" = "1" ] && debug_label="on"
+
+    printf '  %sÉtat : CLI %s | Tauri %s | Debug %s | Instance %s%s\n' \
+        "$C_DIM" "$cli_state" "$tauri_state" "$debug_label" "$INSTANCE" "$C_RESET"
+    printf '  %s──────────────────────────────────────────%s\n' "$C_DIM" "$C_RESET"
+    printf '   %s1%s  CLI            %s(REPL interactif)%s\n' "$C_GREEN" "$C_RESET" "$C_DIM" "$C_RESET"
+    printf '   %s2%s  Tauri dev      %s(hot-reload)%s\n'      "$C_GREEN" "$C_RESET" "$C_DIM" "$C_RESET"
+    printf '   %s3%s  Tauri release  %s(binaire compilé)%s\n' "$C_GREEN" "$C_RESET" "$C_DIM" "$C_RESET"
+    printf '   %s4%s  Multi-instance %s(2 instances)%s\n'    "$C_GREEN" "$C_RESET" "$C_DIM" "$C_RESET"
+    printf '   %s5%s  Basculer debug %s(actuel: %s)%s\n'    "$C_GREEN" "$C_RESET" "$C_DIM" "$debug_label" "$C_RESET"
+    printf '   %s6%s  Basculer instance %s(actuel: %s)%s\n' "$C_GREEN" "$C_RESET" "$C_DIM" "$INSTANCE" "$C_RESET"
+    printf '   %s7%s  Voir les logs %s(%s)%s\n'             "$C_GREEN" "$C_RESET" "$C_DIM" "$LOG_DIR" "$C_RESET"
+    printf '   %sq%s  quitter\n' "$C_YELLOW" "$C_RESET"
+    printf '\n  %s>%s ' "$C_CYAN" "$C_RESET"
+}
+
+main() {
+    while :; do
+        menu
+
+        if ! read -r c; then
+            echo ""
+            echo -e "  ${C_DIM}👋${C_RESET}"
+            exit 0
+        fi
+
+        case "$c" in
+            1) run_cli ;;
+            2) run_tauri_dev ;;
+            3) run_tauri_release ;;
+            4) run_multi 2 ;;
+            5)
+                if [ "$DEBUG" = "1" ]; then DEBUG=0; ok "Debug désactivé"
+                else DEBUG=1; ok "Debug activé"; fi
+                pause
+                ;;
+            6)
+                echo ""
+                info "Choisir une instance :"
+                echo -e "    ${C_DIM}0 = défaut, 1, 2, 3, 4${C_RESET}"
+                printf '  %s>%s ' "$C_CYAN" "$C_RESET"
+                read -r inst
+                if [[ "$inst" =~ ^[0-9]+$ ]] && [ "$inst" -le 4 ]; then
+                    INSTANCE=$inst
+                    ok "Instance $INSTANCE"
+                else
+                    err "Instance invalide"
+                fi
+                pause
+                ;;
+            7) show_logs ;;
+            q|Q|"")
+                echo -e "  ${C_DIM}👋${C_RESET}"
+                exit 0
+                ;;
+            *)
+                err "Choix invalide : '$c'"
+                pause
+                ;;
+        esac
+    done
+}
+
+trap 'echo ""; echo -e "  ${C_YELLOW}⚠ Interrompu${C_RESET}"; pause' INT
+
+main "$@"

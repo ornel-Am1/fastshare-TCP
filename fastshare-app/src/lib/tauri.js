@@ -223,6 +223,7 @@ export const sessions = {
    * @returns {Promise<void>}
    */
   fermer: (pair_id) => appel("session_fermer", { pair_id }),
+  fermerToutes: () => appel("sessions_fermer_toutes"),
 
   /**
    * @param {string} [pair_id]
@@ -288,6 +289,19 @@ export const permissions = {
     appel("session_demander_perm", { pair_id, intent }),
 };
 
+export const nas = {
+  /** @returns {Promise<{mode:string, expose_all:boolean, exposed:string[]}>} */
+  getExposure: () => appel("nas_get_exposure"),
+  /** @param {string} mode */
+  setMode: (mode) => appel("nas_set_mode", { mode }),
+  /** @param {boolean} expose_all */
+  setExposeAll: (expose_all) => appel("nas_set_expose_all", { expose_all }),
+  /** @param {string} chemin @param {boolean} exposed */
+  setPathExposed: (chemin, exposed) => appel("nas_set_path_exposed", { chemin, exposed }),
+  /** @param {string} chemin */
+  lsLocal: (chemin = "/") => appel("nas_ls_local", { chemin }),
+};
+
 export const fichiers = {
   /**
    * @param {string} [pair_id]
@@ -342,7 +356,7 @@ export const fichiers = {
    * @returns {Promise<void>}
    */
   envoyer_vers: (pair_id, chemin, chemin_distant) =>
-    appel("envoyer_fichier_vers", { pair_id, chemin, cheminDistant: chemin_distant }),
+    appel("envoyer_fichier_vers", { pair_id, chemin, chemin_distant }),
 
   /**
    * @param {string} [pair_id]
@@ -351,7 +365,15 @@ export const fichiers = {
    * @returns {Promise<void>}
    */
   envoyer_dossier_vers: (pair_id, chemin, chemin_distant) =>
-    appel("envoyer_dossier_vers", { pair_id, chemin, cheminDistant: chemin_distant }),
+    appel("envoyer_dossier_vers", { pair_id, chemin, chemin_distant }),
+
+  /**
+   * Liste récursivement un dossier local (pour la sélection partielle).
+   * @param {string} chemin
+   * @returns {Promise<import('./types.js').EntreeLocale[]>}
+   */
+  lister_arborescence: (chemin) =>
+    appel("lister_arborescence", { chemin }),
 
   /**
    * @param {string} [pair_id]
@@ -465,6 +487,12 @@ export const historique = {
    * @returns {Promise<EntreeHist[]>}
    */
   lister: () => appel("historique_lister"),
+
+  /**
+   * Supprime définitivement l'historique persistant.
+   * @returns {Promise<void>}
+   */
+  vider: () => appel("historique_vider"),
 };
 
 export const notifications = {
@@ -520,6 +548,7 @@ export const tauri = {
   visibilite,
   sessions,
   permissions,
+  nas,
   fichiers,
   settings,
   benchmark,

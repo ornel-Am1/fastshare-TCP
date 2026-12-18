@@ -47,7 +47,13 @@ async fn main() -> Result<()> {
     }
 }
 
-async fn lancer_repl(pseudo_arg: Option<String>, port_depart: u16) -> Result<()> {
+async fn lancer_repl(pseudo_arg: Option<String>, port_arg: u16) -> Result<()> {
+    // ⚡ Port configurable : --port explicite, sinon FASTSHARE_PORT, sinon 8443
+    let port_depart = if port_arg != 8443 {
+        port_arg
+    } else {
+        fastshare_core::paths::port_depart()
+    };
     let comptes = comptes::lister_comptes();
 
     let (compte, appareil) = if let Some(pseudo) = pseudo_arg {
@@ -126,12 +132,17 @@ async fn lancer_repl(pseudo_arg: Option<String>, port_depart: u16) -> Result<()>
             .map_err(|e| anyhow!("pairs : {e}"))?,
     );
 
+    // ⚡ Charger les règles d'exposition NAS (visibilité + éléments exposés)
+    let nas_cfg_path = home_utilisateur().join(".fastshare").join("nas_exposure.json");
+    let nas_exposure = fastshare_core::nas::charger_depuis(&nas_cfg_path);
+
     let config = TransfertConfig {
         racine_nas,
         dossier_transferts: transferts,
         capacites,
         etat,
         pairs: pairs.clone(),
+        nas_exposure: Arc::new(tokio::sync::RwLock::new(nas_exposure)),
     };
 
     println!("\n  🚀 Lancement sur le port {}\n", port);

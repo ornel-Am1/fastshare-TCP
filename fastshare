@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# fastshare — lanceur CLI / Tauri (rebuild incrémental automatique)
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+
+CLI=./target/release/fastshare
+TAURI_REL=./src-tauri/target/release/fastshare
+
+C_RESET=$'\033[0m'; C_DIM=$'\033[2m'; C_BOLD=$'\033[1m'
+C_CYAN=$'\033[36m'; C_GREEN=$'\033[32m'; C_YELL=$'\033[33m'; C_RED=$'\033[31m'
+
+# Rebuild incrémental : Cargo ne recompile que ce qui a changé.
+build_cli()   { cargo build --release --bin fastshare --quiet; }
+build_tauri() { cargo tauri build; }
+
+run_cli() {
+    echo "${C_DIM}→ build CLI…${C_RESET}"
+    build_cli
+    echo "${C_GREEN}▶ CLI${C_RESET} ${C_DIM}(fastshare run)${C_RESET}"
+    "$CLI" run
+}
+
+run_tauri_dev() {
+    echo "${C_GREEN}▶ Tauri dev${C_RESET} ${C_DIM}(cargo tauri dev)${C_RESET}"
+    cargo tauri dev
+}
+
+run_tauri_rel() {
+    echo "${C_DIM}→ build Tauri release…${C_RESET}"
+    build_tauri
+    echo "${C_GREEN}▶ Tauri release${C_RESET}"
+    "$TAURI_REL"
+}
+
+menu() {
+    printf '\n'
+    printf '  %sFastShare%s   %s%s%s\n' "$C_BOLD$C_CYAN" "$C_RESET" "$C_DIM" "$PWD" "$C_RESET"
+    printf '  %s──────────────────────────────────────────%s\n' "$C_DIM" "$C_RESET"
+    printf '   %s1%s  CLI            %s(REPL interactif)%s\n' "$C_GREEN" "$C_RESET" "$C_DIM" "$C_RESET"
+    printf '   %s2%s  Tauri dev      %s(hot-reload)%s\n'      "$C_GREEN" "$C_RESET" "$C_DIM" "$C_RESET"
+    printf '   %s3%s  Tauri release  %s(binaire compilé)%s\n' "$C_GREEN" "$C_RESET" "$C_DIM" "$C_RESET"
+    printf '   %sq%s  quitter\n' "$C_YELL" "$C_RESET"
+    printf '\n  %s>%s ' "$C_CYAN" "$C_RESET"
+}
+
+while :; do
+    menu
+    read -r c
+    case "$c" in
+        1) run_cli ;;
+        2) run_tauri_dev ;;
+        3) run_tauri_rel ;;
+        q|Q|"") echo "${C_DIM}👋${C_RESET}"; exit 0 ;;
+        *) printf '  %schoix invalide%s\n' "$C_RED" "$C_RESET" ;;
+    esac
+    # Retour au menu après fermeture de l'app / de la CLI
+    printf '\n  %s↩  retour au menu%s\n' "$C_DIM" "$C_RESET"
+done

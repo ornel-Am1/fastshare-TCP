@@ -44,14 +44,20 @@
     }
   }
 
-  function accepterTout() {
+  async function accepterTout() {
     // Accepter toutes les demandes en attente
     const all = $connectionRequests;
-    for (const req of all) {
-      connection_accepter(req.conn_id).catch(() => {});
+    if (!all.length || loading) return;
+    loading = true;
+    try {
+      for (const req of all) {
+        await tauri.connection.accepter(req.conn_id).catch(() => {});
+      }
+      toast("Tout accepté", `${all.length} demande(s)`, "success");
+    } finally {
+      connectionRequests.set([]);
+      loading = false;
     }
-    connectionRequests.set([]);
-    toast("Tout accepté", `${all.length} demande(s)`, "success");
   }
 </script>
 

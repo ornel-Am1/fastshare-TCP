@@ -45,6 +45,7 @@ pub fn run() {
             commands::statut,
             commands::session_ouvrir,
             commands::session_fermer,
+            commands::sessions_fermer_toutes,
             commands::session_info,
             commands::session_actuelle,
             commands::sessions_actives,
@@ -71,8 +72,10 @@ pub fn run() {
             commands::pause_transfert,
             commands::reprendre_transfert,
             commands::annuler_transfert,
+            commands::lister_arborescence,
             // Historique / Notifs
             commands::historique_lister,
+            commands::historique_vider,
             commands::notifications_lister,
             // Settings
             commands::settings_load,
@@ -87,6 +90,12 @@ pub fn run() {
             // Connexion
             commands::connection_accepter,
             commands::connection_refuser,
+            // NAS exposure
+            commands::nas_get_exposure,
+            commands::nas_set_mode,
+            commands::nas_set_expose_all,
+            commands::nas_set_path_exposed,
+            commands::nas_ls_local,
         ])
         .run(tauri::generate_context!())
         .expect("erreur Tauri");

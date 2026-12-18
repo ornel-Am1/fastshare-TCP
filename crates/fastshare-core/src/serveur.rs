@@ -40,6 +40,7 @@ use crate::identite::Compte;
 use crate::ids::{AccountId, DeviceId, Intent};
 use crate::offres::Offres;
 use crate::pairs::PairsStore;
+use crate::nas::NasExposure;
 
 /// Décision utilisateur en attente pour une paire inconnue.
 ///
@@ -99,6 +100,8 @@ pub struct TransfertConfig {
     pub etat: Arc<Etat>,
     /// BD par paire du compte local (`comptes/<hex8>/pairs/`).
     pub pairs: Arc<PairsStore>,
+    /// Règles d'exposition NAS (visibilité + éléments exposés). Filtrage réel.
+    pub nas_exposure: Arc<tokio::sync::RwLock<NasExposure>>,
 }
 
 #[derive(Debug, Clone)]
@@ -140,6 +143,9 @@ pub enum UiEvent {
     },
     SessionFermee {
         pair_pseudo: String,
+        /// DeviceId stable de la paire (pour que le frontend sache quelle
+        /// session est fermée, même si le SessionId a changé).
+        pair_device_id: crate::ids::DeviceId,
         raison: String,
     },
     ProgressionEnvoi {

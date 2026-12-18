@@ -1,7 +1,8 @@
 //! Commandes liées aux fichiers (ls, get, envoi, fs ops).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use tauri::State;
 
 use fastshare_core::ids::TransferId;
@@ -9,6 +10,77 @@ use fastshare_core::ids::TransferId;
 use crate::commands::lire_il_donne;
 use crate::erreurs::{AppError, AppResult};
 use crate::etat::EtatApp;
+
+/// Entrée locale renvoyée pour l'explorateur de dossier avant envoi.
+#[derive(Debug, Clone, Serialize)]
+pub struct EntreeLocaleDto {
+    /// Chemin absolu sur la machine locale.
+    pub chemin: String,
+    /// Chemin relatif à la racine sélectionnée (séparateurs « / »).
+    pub relatif: String,
+    pub nom: String,
+    pub est_dossier: bool,
+    pub taille: u64,
+}
+
+const MAX_ENTREES_ARBO: usize = 50_000;
+
+fn parcourir_local(racine: &Path) -> Result<Vec<EntreeLocaleDto>, String> {
+    fn recurse(
+        base: &Path,
+        dir: &Path,
+        sortie: &mut Vec<EntreeLocaleDto>,
+    ) -> Result<(), String> {
+        let lecture = std::fs::read_dir(dir)
+            .map_err(|e| format!("lecture de {} : {e}", dir.display()))?;
+        for entree in lecture {
+            let entree = entree.map_err(|e| format!("entrée invalide : {e}"))?;
+            let chemin = entree.path();
+            let nom = entree
+                .file_name()
+                .to_string_lossy()
+                .to_string();
+            let type_ = entree
+                .file_type()
+                .map_err(|e| format!("type de {} : {e}", chemin.display()))?;
+            // On ne suit pas les liens symboliques : ils peuvent sortir de
+            // la racine ou créer des cycles.
+            let est_dossier = type_.is_dir();
+            let taille = if est_dossier {
+                0
+            } else {
+                entree.metadata().map(|m| m.len()).unwrap_or(0)
+            };
+            let relatif = chemin
+                .strip_prefix(base)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| nom.clone());
+            sortie.push(EntreeLocaleDto {
+                chemin: chemin.to_string_lossy().to_string(),
+                relatif,
+                nom,
+                est_dossier,
+                taille,
+            });
+            if sortie.len() > MAX_ENTREES_ARBO {
+                return Err(format!(
+                    "Arborescence trop volumineuse (> {MAX_ENTREES_ARBO} entrées)"
+                ));
+            }
+            if est_dossier {
+                recurse(base, &chemin, sortie)?;
+            }
+        }
+        Ok(())
+    }
+
+    let mut sortie = Vec::new();
+    recurse(racine, racine, &mut sortie)?;
+    sortie.sort_by(|a, b| a.relatif.to_lowercase().cmp(&b.relatif.to_lowercase()));
+    Ok(sortie)
+}
+
+
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn ls_distant(
@@ -372,4 +444,25 @@ pub async fn ouvrir_fichier(chemin: String) -> AppResult<()> {
         .spawn()
         .map_err(|e| AppError::interne(format!("xdg-open : {e}")))?;
     Ok(())
+}
+
+/// Liste récursivement un dossier local avant l'envoi.
+///
+/// Utilisé par le composeur pour permettre une sélection partielle
+/// (fichiers et sous-dossiers) et l'affichage de l'arborescence.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn lister_arborescence(chemin: String) -> AppResult<Vec<EntreeLocaleDto>> {
+    let racine = PathBuf::from(&chemin);
+    if !racine.is_dir() {
+        return Err(AppError::chemin_invalide(format!(
+            "{} n'est pas un dossier",
+            chemin
+        )));
+    }
+    // Parcours disque bloquant : on l'exécute hors du thread async pour
+    // ne pas retarder les autres commandes (progression, pause, etc.).
+    tauri::async_runtime::spawn_blocking(move || parcourir_local(&racine))
+        .await
+        .map_err(|e| AppError::interne(format!("analyse du dossier : {e}")))?
+        .map_err(AppError::interne)
 }

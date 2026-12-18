@@ -149,7 +149,7 @@ impl SessionHandle {
         let map = self.annulations.lock().await;
         if let Some(token) = map.get(&transfer_id) {
             token.cancel();
-            eprintln!("[SESSION] ⛔ annulation directe appliquée pour {:?}", transfer_id);
+            crate::debug!();
             Ok(())
         } else {
             Err(format!("transfert {:?} introuvable", transfer_id))
@@ -161,10 +161,10 @@ impl SessionHandle {
         let map = self.pause_states.lock().await;
         if let Some(p) = map.get(&transfer_id) {
             p.pause();
-            eprintln!("[SESSION] ⏸ pause directe appliquée pour {:?}", transfer_id);
+            crate::debug!();
             Ok(())
         } else {
-            eprintln!("[SESSION] ❌ pause : {:?} introuvable", transfer_id);
+            crate::debug!();
             Err(format!("transfert {:?} introuvable", transfer_id))
         }
     }
@@ -173,7 +173,7 @@ impl SessionHandle {
         let map = self.pause_states.lock().await;
         if let Some(p) = map.get(&transfer_id) {
             p.resume();
-            eprintln!("[SESSION] ▶ reprise directe appliquée pour {:?}", transfer_id);
+            crate::debug!();
             Ok(())
         } else {
             Err(format!("transfert {:?} introuvable", transfer_id))
@@ -261,6 +261,8 @@ pub async fn spawn<R, W>(
     config: TransfertConfig,
     pairs: Arc<PairsStore>,
     ui_tx: mpsc::Sender<UiEvent>,
+    // ⚡ Optionnel : pour nettoyer manager.sessions à la fermeture
+    sessions: Option<Arc<tokio::sync::RwLock<HashMap<DeviceId, SessionHandle>>>>,
 ) -> Result<SessionHandle, String>
 where
     R: AsyncRead + Unpin + Send + 'static,
@@ -332,8 +334,11 @@ where
     let annulations_for_acteur = annulations.clone();
     let pause_states_for_acteur = pause_states.clone();
 
+    let pair_device_id = info.pair_device_id;
+
     crate::runtime_session::spawn(async move {
-        acteur(
+        // ⚡ Capturer la raison de la fermeture
+        let resultat = acteur(
             reader,
             writer,
             session_id,
@@ -352,10 +357,28 @@ where
 
         // 6. Nettoyage final
         let _ = etat.retirer_session(&session_id).await;
+
+        // ⚡ Nettoyer manager.sessions (évite les sessions zombies)
+        if let Some(sessions) = sessions {
+            let mut g = sessions.write().await;
+            if let Some(handle) = g.remove(&pair_device_id) {
+                crate::debug!();
+                drop(handle);
+            }
+        }
+
+        // ⚡ Raison réelle de la fermeture
+        let raison = match resultat {
+            Ok(()) => "fermeture volontaire".to_string(),
+            Err(e) if e.contains("Bye") => "Bye reçu".to_string(),
+            Err(e) => format!("perte de connexion : {e}"),
+        };
+
         let _ = ui_for_cleanup
             .send(UiEvent::SessionFermee {
                 pair_pseudo,
-                raison: "session terminée".into(),
+                pair_device_id,
+                raison,
             })
             .await;
     });
@@ -382,19 +405,38 @@ async fn acteur<R, W>(
     mut cmd_rx: mpsc::Receiver<SessionCommand>,
     annulations: Arc<Mutex<HashMap<TransferId, tokio_util::sync::CancellationToken>>>,
     pause_states: Arc<Mutex<HashMap<TransferId, Arc<PauseState>>>>,
-) where
+) -> Result<(), String>
+where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    // ⚡ Ping/Pong : détection de timeout
+    let mut ping_seq: u32 = 0;
+    let mut last_pong = std::time::Instant::now();
+    let mut ping_interval = tokio::time::interval(std::time::Duration::from_secs(10));
+    const PING_TIMEOUT_SECS: u64 = 30;
+
     loop {
         tokio::select! {
+            // ⚡ Ping toutes les 10s (détection timeout)
+            _ = ping_interval.tick() => {
+                if last_pong.elapsed() > std::time::Duration::from_secs(PING_TIMEOUT_SECS) {
+                    return Err(format!("timeout : pair ne répond pas depuis {}s", PING_TIMEOUT_SECS));
+                }
+                ping_seq += 1;
+                let msg = Message::Ping { seq: ping_seq };
+                if protocole::envoyer(&mut writer, &msg).await.is_err() {
+                    return Err("envoi ping échoué".into());
+                }
+            }
+
             // ─── Commandes de l'UI ───
             cmd = cmd_rx.recv() => {
                 match cmd {
                     Some(SessionCommand::EnvoyerTexte { contenu, id }) => {
                         let msg = Message::Texte { contenu, id };
                         if protocole::envoyer(&mut writer, &msg).await.is_err() {
-                            break;
+                            return Err("envoi échoué".into());
                         }
                     }
                     Some(SessionCommand::EnvoyerFichier { path, nom, transfer_id, offset, reply_tx }) => {
@@ -447,15 +489,15 @@ async fn acteur<R, W>(
                         let _ = reply_tx.send(res);
                     }
                     Some(SessionCommand::Annuler { transfer_id }) => {
-                        eprintln!("[SESSION] Annuler demandée pour {:?}", transfer_id);
+                        crate::debug!();
                         {
                             let map = annulations.lock().await;
-                            eprintln!("[SESSION] annulations contient {} entrées", map.len());
+                            crate::debug!();
                             if let Some(token) = map.get(&transfer_id) {
-                                eprintln!("[SESSION] ⛔ annulation appliquée");
+                                crate::debug!();
                                 token.cancel();
                             } else {
-                                eprintln!("[SESSION] ❌ transfer_id non trouvé dans annulations");
+                                crate::debug!();
                             }
                         }
                         let _ = etat.maj_transfert_etat(&transfer_id, EtatTransfert::Annule).await;
@@ -465,15 +507,15 @@ async fn acteur<R, W>(
                         }).await;
                     }
                     Some(SessionCommand::Pause { transfer_id }) => {
-                        eprintln!("[SESSION] Pause demandée pour {:?}", transfer_id);
+                        crate::debug!();
                         let map = pause_states.lock().await;
-                        eprintln!("[SESSION] pause_states contient {} entrées", map.len());
+                        crate::debug!();
                         if let Some(p) = map.get(&transfer_id) {
-                            eprintln!("[SESSION] ⏸ pause appliquée");
+                            crate::debug!();
                             p.pause();
                         } else {
-                            eprintln!("[SESSION] ❌ transfer_id non trouvé dans pause_states");
-                            eprintln!("[SESSION] IDs présents : {:?}", map.keys().collect::<Vec<_>>());
+                            crate::debug!();
+                            crate::debug!();
                         }
                         drop(map);
                         let _ = etat.maj_transfert_etat(&transfer_id, EtatTransfert::EnPause).await;
@@ -497,19 +539,19 @@ async fn acteur<R, W>(
                     Some(SessionCommand::SupprimerTexte { id }) => {
                         let msg = Message::SupprimerTexte { id };
                         if protocole::envoyer(&mut writer, &msg).await.is_err() {
-                            break;
+                            return Err("envoi échoué".into());
                         }
                     }
                     Some(SessionCommand::PermUpdate { je_donne }) => {
                         let msg = Message::PermUpdate { je_donne };
                         if protocole::envoyer(&mut writer, &msg).await.is_err() {
-                            break;
+                            return Err("envoi échoué".into());
                         }
                     }
                     Some(SessionCommand::LsDemande { chemin }) => {
                         let msg = Message::LsDemande { chemin };
                         if protocole::envoyer(&mut writer, &msg).await.is_err() {
-                            break;
+                            return Err("envoi échoué".into());
                         }
                     }
                     Some(SessionCommand::GetFichier { transfer_id, nom, chemin_distant }) => {
@@ -523,23 +565,23 @@ async fn acteur<R, W>(
                             offset: 0,
                         };
                         if protocole::envoyer(&mut writer, &msg).await.is_err() {
-                            break;
+                            return Err("envoi échoué".into());
                         }
                     }
                     Some(SessionCommand::GetDossier { chemin }) => {
                         let msg = Message::GetDossierDemande { chemin };
                         if protocole::envoyer(&mut writer, &msg).await.is_err() {
-                            break;
+                            return Err("envoi échoué".into());
                         }
                     }
                     Some(SessionCommand::FsOp { op, chemin, arg }) => {
                         let msg = Message::FsOpDemande { op, chemin, arg };
                         if protocole::envoyer(&mut writer, &msg).await.is_err() {
-                            break;
+                            return Err("envoi échoué".into());
                         }
                     }
                     Some(SessionCommand::Fermer) | None => {
-                        break;
+                        return Ok(());
                     }
                 }
             }
@@ -578,8 +620,11 @@ async fn acteur<R, W>(
                         }).await;
                     }
                     Ok(Message::FichierDemande { transfer_id, sens, nom, chemin_distant, taille, hash, offset }) => {
+                        let exposure = config.nas_exposure.read().await.clone();
                         match sens {
                             Sens::Envoi => {
+                                // réception d'un fichier envoyé par le pair: autorisée si transfert accepté (contrôle existant côté commande)
+
                                 if fichiers::assainir_relatif(&nom).is_err() {
                                     let _ = protocole::envoyer(
                                         &mut writer,
@@ -652,7 +697,8 @@ async fn acteur<R, W>(
                             }
                             Sens::Reception => {
                                 let je_donne = lire_je_donne(&etat, &session_id).await;
-                                if !je_donne.nas {
+                                let virt_norm = crate::nas::normaliser(&chemin_distant);
+                                if !je_donne.nas || exposure.is_hidden() || !exposure.chemin_autorise(&virt_norm) {
                                     let _ = protocole::envoyer(
                                         &mut writer,
                                         &Message::FichierFin {
@@ -745,32 +791,56 @@ async fn acteur<R, W>(
                     }
                     Ok(Message::LsDemande { chemin }) => {
                         let je_donne = lire_je_donne(&etat, &session_id).await;
-                        let reponse = if !je_donne.nas {
+                        let exposure = config.nas_exposure.read().await.clone();
+                        let reponse = if !je_donne.nas || exposure.is_hidden() {
+                            // masqué / non accordé : ne rien renvoyer
                             Message::LsReponse {
                                 entrees: vec![],
-                                erreur: Some("NAS non accordé".into()),
-                                chemin: "".into(),
+                                erreur: if exposure.is_hidden() { None } else { Some("NAS non accordé".into()) },
+                                chemin: chemin.clone(),
                             }
                         } else {
                             let cwd = lire_cwd(&etat, &session_id).await;
-                            match fichiers::resoudre(&config.racine_nas, &cwd, &chemin) {
-                                Ok(p) => match fichiers::lister(&p) {
-                                    Ok(entries) => Message::LsReponse {
-                                        entrees: entries,
-                                        erreur: None,
-                                        chemin: chemin.clone(),
+                            // normaliser le chemin demandé (virtuel) pour le contrôle d'exposition
+                            let virt = if chemin.is_empty() { cwd.clone() } else if chemin.starts_with('/') { chemin.clone() } else {
+                                let base = if cwd.is_empty() { "/".to_string() } else { cwd.clone() };
+                                format!("{}/{}", base.trim_end_matches('/'), chemin)
+                            };
+                            let virt_norm = crate::nas::normaliser(&virt);
+                            if !exposure.chemin_autorise(&virt_norm) {
+                                Message::LsReponse {
+                                    entrees: vec![],
+                                    erreur: Some("Accès refusé".into()),
+                                    chemin: "".into(),
+                                }
+                            } else {
+                                match fichiers::resoudre(&config.racine_nas, &cwd, &chemin) {
+                                    Ok(p) => match fichiers::lister(&p) {
+                                        Ok(entries) => {
+                                            // Filtrer: ne renvoyer que les entrées exposées
+                                            let base = if virt_norm == "/" { String::new() } else { virt_norm.clone() };
+                                            let filtered = entries.into_iter().filter(|e| {
+                                                let child = if base.is_empty() { format!("/{}", e.nom) } else { format!("{}/{}", base, e.nom) };
+                                                exposure.entree_visible(&child)
+                                            }).collect();
+                                            Message::LsReponse {
+                                                entrees: filtered,
+                                                erreur: None,
+                                                chemin: chemin.clone(),
+                                            }
+                                        }
+                                        Err(e) => Message::LsReponse {
+                                            entrees: vec![],
+                                            erreur: Some(e),
+                                            chemin: "".into(),
+                                        },
                                     },
                                     Err(e) => Message::LsReponse {
                                         entrees: vec![],
                                         erreur: Some(e),
                                         chemin: "".into(),
                                     },
-                                },
-                                Err(e) => Message::LsReponse {
-                                    entrees: vec![],
-                                    erreur: Some(e),
-                                    chemin: "".into(),
-                                },
+                                }
                             }
                         };
                         let _ = protocole::envoyer(&mut writer, &reponse).await;
@@ -789,7 +859,9 @@ async fn acteur<R, W>(
                     }
                     Ok(Message::GetDossierDemande { chemin }) => {
                         let je_donne = lire_je_donne(&etat, &session_id).await;
-                        if !je_donne.nas {
+                        let exposure = config.nas_exposure.read().await.clone();
+                        let virt_norm = crate::nas::normaliser(&chemin);
+                        if !je_donne.nas || exposure.is_hidden() || !exposure.chemin_autorise(&virt_norm) {
                             let _ = protocole::envoyer(
                                 &mut writer,
                                 &Message::Erreur { message: "NAS non accordé".into() },
@@ -804,6 +876,7 @@ async fn acteur<R, W>(
                             &mut writer,
                             &ui,
                             &pair_pseudo,
+                            Some(&exposure),
                         ).await;
                         if let Err(e) = res {
                             let _ = protocole::envoyer(
@@ -814,7 +887,14 @@ async fn acteur<R, W>(
                     }
                     Ok(Message::FsOpDemande { op, chemin, arg }) => {
                         let je_donne = lire_je_donne(&etat, &session_id).await;
-                        let (ok, message, sortie) = if !je_donne.nas {
+                        let exposure = config.nas_exposure.read().await.clone();
+                        let virt_norm = crate::nas::normaliser(&chemin);
+                        let arg_norm = if arg.is_empty() { String::new() } else { crate::nas::normaliser(&arg) };
+                        let op_ok = match op.as_str() {
+                            "mkdir" | "touch" | "rm" | "rmdir" | "mv" => exposure.chemin_autorise(&virt_norm) && (arg_norm.is_empty() || exposure.chemin_autorise(&arg_norm) || op == "mv" || op == "mkdir" || op == "touch"),
+                            _ => exposure.chemin_autorise(&virt_norm),
+                        };
+                        let (ok, message, sortie) = if !je_donne.nas || exposure.is_hidden() || !op_ok {
                             (false, "NAS non accordé".into(), None)
                         } else {
                             let cwd = lire_cwd(&etat, &session_id).await;
@@ -825,26 +905,40 @@ async fn acteur<R, W>(
                             &Message::FsOpReponse { ok, message, sortie },
                         ).await;
                     }
+                    Ok(Message::Pong { .. }) => {
+                        // ⚡ Pong reçu → reset le timer
+                        last_pong = std::time::Instant::now();
+                    }
+                    Ok(Message::Ping { seq }) => {
+                        // ⚡ Ping reçu → répondre Pong
+                        let _ = protocole::envoyer(&mut writer, &Message::Pong { seq }).await;
+                    }
                     Ok(Message::Bye) => {
-                        eprintln!("[{:?}] Bye reçu", role);
-                        break;
+                        return Err("Bye reçu".into());
                     }
                     Ok(other) => {
                         eprintln!("[{:?}] message inattendu : {:?}", role, other);
                     }
                     Err(e) => {
-                        eprintln!("[{:?}] erreur réseau : {e}", role);
-                        break;
+                        return Err(format!("erreur réseau : {e}"));
                     }
                 }
             }
         }
     }
 
-    // Fermeture propre
-    let _ = protocole::envoyer(&mut writer, &Message::Bye).await;
-    let _ = writer.flush().await;
-    let _ = writer.shutdown().await;
+    // ⚡ Note : on n'atteint jamais ce point car tous les chemins
+    // font un `return Ok(())` ou `return Err(...)`. Le compilateur
+    // le signale, mais c'est volontaire (tous les break ont été
+    // remplacés par des return explicites).
+    #[allow(unreachable_code)]
+    {
+        let _ = protocole::envoyer(&mut writer, &Message::Bye).await;
+        let _ = writer.flush().await;
+        let _ = writer.shutdown().await;
+    }
+
+    Ok(())
 }
 
 // ════════════════════════════════════════════════════════════
@@ -971,10 +1065,7 @@ where
     }
     writer.flush().await.map_err(|e| format!("flush : {e}"))?;
 
-    eprintln!(
-        "[SERVIR_GET] 📤 envoi terminé : {} ({} octets, hash local={})",
-        nom, taille, hasher.clone().finalize().to_hex()
-    );
+    crate::debug!();
 
     // 4. Attendre FichierFin (le récepteur a vérifié le hash)
     match protocole::recevoir(reader).await {
@@ -1015,6 +1106,7 @@ async fn servir_get_dossier<W>(
     writer: &mut W,
     ui: &mpsc::Sender<UiEvent>,
     pair_pseudo: &str,
+    exposure: Option<&crate::nas::NasExposure>,
 ) -> Result<(), String>
 where
     W: AsyncWrite + Unpin,
@@ -1058,6 +1150,10 @@ where
     for rel in fichiers_liste.iter() {
         let local = base_path.join(rel);
         let nom_distant = format!("{}/{}", base_name, rel);
+        if let Some(exp) = exposure {
+            let virt_child = crate::nas::normaliser(&format!("{}/{}", chemin.trim_end_matches('/'), rel));
+            if !exp.chemin_autorise(&virt_child) { continue; }
+        }
         let data = match tokio::fs::read(&local).await {
             Ok(d) => d,
             Err(_) => continue,

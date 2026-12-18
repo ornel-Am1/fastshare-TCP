@@ -21,6 +21,7 @@ use fastshare_core::identite::{Appareil, Compte};
 use fastshare_core::manager::SessionManager;
 use fastshare_core::serveur::{ServeurHandle, TransfertConfig, UiEvent};
 use fastshare_core::visibilite::{Pair, VisibiliteHandle};
+use fastshare_core::nas::NasExposure;
 
 use crate::erreurs::{AppError, AppResult};
 
@@ -54,12 +55,8 @@ impl EtatApp {
     /// l'éventuel `pairs.json`, puis construit `TransfertConfig` et
     /// `SessionManager`.
     pub async fn initialiser_compte(&self, compte: Arc<Compte>) -> AppResult<()> {
-        let home = std::env::var("HOME")
-            .map_err(|e| AppError::interne(format!("HOME : {e}")))?;
-        let racine_nas = std::path::PathBuf::from(&home);
-        let dossier_transferts = std::path::PathBuf::from(&home)
-            .join("Téléchargements")
-            .join("FastShare");
+        let racine_nas = fastshare_core::paths::racine_nas();
+        let dossier_transferts = fastshare_core::paths::dossier_transferts();
         let _ = std::fs::create_dir_all(&dossier_transferts);
 
         // Crée comptes/<hex8>/{state.db, pairs/}
@@ -85,12 +82,19 @@ impl EtatApp {
             eprintln!("[etat] migration pairs.json ignorée : {e}");
         }
 
+        let nas_cfg_path = {
+            let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+            std::path::PathBuf::from(home).join(".fastshare").join("nas_exposure.json")
+        };
+        let nas_exposure = fastshare_core::nas::charger_depuis(&nas_cfg_path);
+
         let config = TransfertConfig {
             racine_nas,
             dossier_transferts,
             capacites,
             etat: etat.clone(),
             pairs: pairs_store.clone(),
+            nas_exposure: Arc::new(tokio::sync::RwLock::new(nas_exposure)),
         };
         let manager = Arc::new(SessionManager::nouveau(
             etat,

@@ -494,22 +494,12 @@ pub fn maintenant_epoch_str() -> String {
 /// Dossier `pairs/` pour un compte :
 /// `~/.fastshare/comptes/<account_hex8>/pairs/`.
 pub fn chemin_pairs_pour_compte(account_id: &AccountId) -> PathBuf {
-    std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join(".fastshare")
-        .join("comptes")
-        .join(account_id.hex_court())
-        .join("pairs")
+    crate::paths::pairs_dir(account_id)
 }
 
 /// Ancien emplacement `~/.fastshare/pairs.json` (migration uniquement).
 pub fn chemin_pairs_json_ancien() -> PathBuf {
-    std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join(".fastshare")
-        .join("pairs.json")
+    crate::paths::data_dir().join("pairs.json")
 }
 
 // ════════════════════════════════════════════════════════════

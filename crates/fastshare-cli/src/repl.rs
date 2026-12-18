@@ -232,6 +232,7 @@ pub async fn boucle(
                         pair.device_id.hex(),
                         pair.adresse
                     ),
+                    pair_device_id: pair.device_id,
                     raison: String::new(),
                 })
                 .await;
@@ -1220,7 +1221,7 @@ async fn traiter_event(
             printer,
             &format!("{} change : il donne {}", pair_pseudo.bright_cyan(), il_donne.resume().bright_white()),
         ),
-        UiEvent::SessionFermee { pair_pseudo, raison } => {
+        UiEvent::SessionFermee { pair_pseudo, pair_device_id: _, raison } => {
             if let Some(rest) = pair_pseudo.strip_prefix("__PAIR__") {
                 let parties: Vec<&str> = rest.splitn(4, "__").collect();
                 if parties.len() == 4 {

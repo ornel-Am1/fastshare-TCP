@@ -45,7 +45,7 @@ pub struct SessionManager {
     config: TransfertConfig,
     ui_tx: tokio::sync::mpsc::Sender<UiEvent>,
     pairs: Arc<PairsStore>,
-    sessions: Arc<RwLock<HashMap<SessionId, SessionHandle>>>,
+    sessions: Arc<RwLock<HashMap<DeviceId, SessionHandle>>>,
     pending: Arc<Mutex<HashMap<PendingKey, ConnectionPending>>>,
 }
 
@@ -78,44 +78,30 @@ impl SessionManager {
 
         let g = self.sessions.read().await;
 
-        // 1. SessionId complet (32 chars hex)
-        if let Some(sid) = SessionId::depuis_hex(prefix) {
-            if let Some(h) = g.get(&sid) {
+        // 1. DeviceId complet (32 chars hex) — clé stable
+        if let Some(did) = DeviceId::depuis_hex(prefix) {
+            if let Some(h) = g.get(&did) {
                 return Some(h.clone());
             }
         }
 
-        // 2. PRIORITE : match par pair_device_id (ce que le frontend envoie)
-        if let Some(h) = g
-            .values()
-            .find(|h| h.pair_device_id.hex().starts_with(prefix))
-        {
+        // 2. Préfixe de DeviceId
+        if let Some((_, h)) = g.iter().find(|(did, _)| did.hex().starts_with(prefix)) {
             return Some(h.clone());
         }
 
-        // 3. Match par pair_account_id
-        if let Some(h) = g
-            .values()
-            .find(|h| h.pair_account_id.hex().starts_with(prefix))
-        {
-            return Some(h.clone());
-        }
-
-        // 4. Match par pseudo (fallback)
+        // 3. Match par pseudo (fallback)
         if let Some(h) = g.values().find(|h| h.pair_pseudo == prefix) {
             return Some(h.clone());
         }
 
-        // 5. Prefixe de SessionId (fallback)
-        g.iter()
-            .find(|(sid, _)| sid.hex().starts_with(prefix))
-            .map(|(_, h)| h.clone())
+        None
     }
 
-    pub async fn fermer(&self, session_id: &SessionId) -> Result<(), String> {
+    pub async fn fermer(&self, device_id: &DeviceId) -> Result<(), String> {
         let handle = {
             let mut g = self.sessions.write().await;
-            g.remove(session_id)
+            g.remove(device_id)
         };
         if let Some(h) = handle {
             let _ = h.fermer().await;
@@ -171,7 +157,7 @@ impl SessionManager {
             Ok(Ok(v)) => v,
             Ok(Err(_)) => false,
             Err(_) => {
-                eprintln!("[MGR] timeout décision pour {}", pair_pseudo);
+                crate::debug!();
                 false
             }
         };
@@ -302,11 +288,7 @@ impl SessionManager {
         let entry: PairEntry = match self.pairs.autoriser(&pair_account_id, pair_device_id).await {
             Some(e) => e,
             None => {
-                eprintln!(
-                    "[CLI] nouvelle paire ajoutée (TOFU) : {} ({})",
-                    pair_pseudo,
-                    pair_account_id.hex_court()
-                );
+                crate::debug!();
                 self.ajouter_paire_par_defaut(pair_account_id, &pair_pseudo)
                     .await
                     .map_err(|e| format!("ajout paire : {e}"))?
@@ -340,13 +322,22 @@ impl SessionManager {
             self.config.clone(),
             self.pairs.clone(),
             self.ui_tx.clone(),
+            Some(self.sessions.clone()),   // ⚡ pour nettoyage auto
         )
         .await?;
+
+        // ⚡ Vérifier qu'aucune session n'existe déjà pour ce device_id
+        if self.sessions.read().await.contains_key(&pair_device_id) {
+            return Err(format!(
+                "session déjà active pour {}",
+                pair_device_id.hex_court()
+            ));
+        }
 
         self.sessions
             .write()
             .await
-            .insert(handle.session_id, handle.clone());
+            .insert(pair_device_id, handle.clone());
         Ok(handle)
     }
 
@@ -393,7 +384,7 @@ impl SessionManager {
             &signature,
         )
         .map_err(|e| {
-            eprintln!("[SRV] Hello invalide : {e}");
+            crate::debug!();
             format!("Hello : {e}")
         })?;
 
@@ -411,11 +402,7 @@ impl SessionManager {
                     )
                     .await;
                 if !accepte {
-                    eprintln!(
-                        "[SRV] paire refusée : {} ({})",
-                        pair_pseudo,
-                        pair_account_id.hex_court()
-                    );
+                    crate::debug!();
                     let _ = protocole::envoyer(&mut w, &Message::Bye).await;
                     let _ = w.flush().await;
                     let _ = w.shutdown().await;
@@ -491,13 +478,22 @@ impl SessionManager {
             self.config.clone(),
             self.pairs.clone(),
             self.ui_tx.clone(),
+            Some(self.sessions.clone()),   // ⚡ pour nettoyage auto
         )
         .await?;
+
+        // ⚡ Vérifier qu'aucune session n'existe déjà
+        if self.sessions.read().await.contains_key(&pair_device_id) {
+            return Err(format!(
+                "session déjà active pour {}",
+                pair_device_id.hex_court()
+            ));
+        }
 
         self.sessions
             .write()
             .await
-            .insert(handle.session_id, handle.clone());
+            .insert(pair_device_id, handle.clone());
         Ok(handle)
     }
 }

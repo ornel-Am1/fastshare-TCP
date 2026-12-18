@@ -1,6 +1,12 @@
 <script>
-  import { onMount } from "svelte";
-  import { vueActive, moi, linkRequest, compteCharge } from "./lib/stores.js";
+  import { onMount, onDestroy } from "svelte";
+  import { get } from "svelte/store";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import {
+  vueActive, moi, linkRequest, compteCharge,
+  pairs, pairActif, setPairEtat, mergePairs,
+  forcerToutAccorde, historique,
+} from "./lib/stores.js";
   import { tauri } from "./lib/tauri.js";
   import { initEvents } from "./lib/events.js";
 
@@ -71,9 +77,28 @@
     if (typeof window.__TAURI__ !== "undefined") {
       try {
         await initEvents();
+      await restaurerEtatDepuisBackend();
       } catch (e) {
         console.error("[events]", e);
       }
+    }
+
+    // ⚡ Fermeture propre : envoyer Bye à toutes les sessions
+    try {
+      const appWindow = getCurrentWindow();
+      const unlisten = await appWindow.onCloseRequested(async (event) => {
+        event.preventDefault();
+        console.log("[app] Fermeture : envoi Bye à toutes les sessions...");
+        try {
+          await tauri.sessions.fermerToutes();
+        } catch (e) {
+          console.warn("[app] fermer sessions :", e);
+        }
+        await appWindow.destroy();
+      });
+      onDestroy(() => { if (unlisten) unlisten(); });
+    } catch (e) {
+      console.warn("[app] onCloseRequested non disponible :", e);
     }
 
     // 4. Attendre 2 frames (layout stable) puis révéler
@@ -94,6 +119,82 @@
       };
     }
   });
+
+
+/**
+ * Restaure l'état des sessions, paires, permissions et historique
+ * depuis le backend. Appelé au démarrage (après F5 / HMR).
+ */
+async function restaurerEtatDepuisBackend() {
+  try {
+    console.log("[app] Restauration de l'état depuis le backend...");
+
+    // 1. Sessions actives → pairs + pairActif + permissions
+    const sessionsActives = await tauri.sessions.actives();
+    console.log(`[app] ${sessionsActives.length} session(s) active(s)`);
+
+    for (const s of sessionsActives) {
+      try {
+        const info = await tauri.sessions.info(s.device_id);
+        if (!info) continue;
+
+        let pair = get(pairs).find(p => p.id === s.device_id);
+        if (!pair) {
+          pair = {
+            id: s.device_id,
+            nom: s.pseudo,
+            device_id: s.device_id,
+            account_id: s.account_id,
+            adresse: "",
+            etat: "connected",
+            initiale: s.pseudo ? s.pseudo[0].toUpperCase() : "?",
+            couleur: ["bob", "charlie", "alice"][get(pairs).length % 3],
+          };
+          pairs.update(list => [...list, pair]);
+        } else {
+          setPairEtat(pair.id, "connected");
+        }
+
+        forcerToutAccorde(s.device_id);
+
+        if (!get(pairActif)) {
+          pairActif.set(pair);
+        }
+
+        console.log(`[app] Session restaurée : ${s.pseudo}`);
+      } catch (e) {
+        console.warn(`[app] Session ${s.device_id} : ${e.message || e}`);
+      }
+    }
+
+    // 2. Charger l'historique
+    try {
+      const hist = await tauri.historique.lister();
+      if (hist && hist.length > 0) {
+        historique.set(hist);
+        console.log(`[app] Historique : ${hist.length} entrée(s)`);
+      }
+    } catch (e) {
+      console.warn("[app] Historique non chargé :", e);
+    }
+
+    // 3. Lancer un scan initial
+    try {
+      const pairsScan = await tauri.visibilite.scanner(2);
+      if (pairsScan && pairsScan.length > 0) {
+        mergePairs(pairsScan);
+        console.log(`[app] Scan initial : ${pairsScan.length} pair(s)`);
+      }
+    } catch (e) {
+      console.warn("[app] Scan initial échoué :", e);
+    }
+
+    console.log("[app] ✅ État restauré");
+  } catch (e) {
+    console.error("[app] ❌ Restauration échouée :", e);
+  }
+}
+
 </script>
 
 {#if !$compteCharge}

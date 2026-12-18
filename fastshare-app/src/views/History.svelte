@@ -1,7 +1,27 @@
 <script>
 import { onMount } from "svelte";
-import { historique, histGrouping, histLayout, histFilter } from "../lib/stores.js";
+import { historique, histGrouping, histLayout, histFilter, toast } from "../lib/stores.js";
 import { tauri } from "../lib/tauri.js";
+
+let vidageBusy = false;
+
+async function viderHistorique() {
+  if (vidageBusy || !$historique.length) return;
+  const ok = window.confirm(
+    "Vider tout l'historique ? Cette action supprime définitivement toutes les entrées enregistrées."
+  );
+  if (!ok) return;
+  vidageBusy = true;
+  try {
+    await tauri.historique.vider();
+    historique.set([]);
+    toast("Historique vidé", "Toutes les entrées ont été supprimées.", "success");
+  } catch (e) {
+    toast("Échec", `Impossible de vider l'historique : ${e.message || e}`, "error");
+  } finally {
+    vidageBusy = false;
+  }
+}
 
 onMount(async () => {
   try {
@@ -80,6 +100,16 @@ function hashInfo(integrite) {
   <h1>
     <span class="h1-icon">{@render icon("history", 22)}</span>
     Historique
+    {#if items.length > 0}
+      <button
+        class="hist-clear"
+        on:click={viderHistorique}
+        disabled={vidageBusy}
+        title="Supprimer définitivement tout l'historique"
+      >
+        {#if vidageBusy}Suppression…{:else}Vider l'historique{/if}
+      </button>
+    {/if}
   </h1>
   <p class="sub">Tous les transferts de toutes les conversations</p>
 
@@ -200,6 +230,23 @@ function hashInfo(integrite) {
     gap: 10px;
   }
   .h1-icon { display: flex; align-items: center; color: var(--accent); }
+  .hist-clear {
+    margin-left: auto;
+    padding: 6px 12px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    color: var(--text-dim);
+    font-family: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .hist-clear:hover:not(:disabled) {
+    border-color: var(--error, #e57373);
+    color: var(--error, #e57373);
+  }
+  .hist-clear:disabled { opacity: 0.6; cursor: default; }
   .hist .sub { font-size: 13px; color: var(--text-dim); margin-bottom: 20px; }
 
   .hist-controls {

@@ -73,11 +73,17 @@
   let hideRead = false;
   let autoScanInterval = null;
 
+// ⚡ Scan auto plus fréquent
+const SCAN_INTERVAL_MS = 5000;
+const SCAN_DUREE_AUTO_S = 1;
+const SCAN_DUREE_MANUEL_S = 3;
+
   async function scan(isAuto = false) {
     if (scanning) return;
     scanning = true;
     try {
-      const results = await tauri.visibilite.scanner(2);
+      const duree = isAuto ? SCAN_DUREE_AUTO_S : SCAN_DUREE_MANUEL_S;
+    const results = await tauri.visibilite.scanner(duree);
       if (!results || results.length === 0) {
         if (!isAuto) toast("Scan", "Aucun pair trouvé", "info");
       } else {
@@ -99,7 +105,7 @@
     scan(true);
     // autoScanInterval = setInterval(() => {
 //       if (!scanning) scan(true);
-//     }, 10000);
+//     }, SCAN_INTERVAL_MS);
   });
 
   onDestroy(() => {

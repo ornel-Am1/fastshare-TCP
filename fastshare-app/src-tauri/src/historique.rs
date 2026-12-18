@@ -16,8 +16,15 @@ pub struct EntreeHistorique {
 }
 
 fn chemin_historique() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".fastshare").join("history.json")
+    fastshare_core::paths::history_json()
+}
+
+/// Supprime définitivement l'historique persistant.
+pub fn vider() {
+    let path = chemin_historique();
+    if path.exists() {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 pub fn lister() -> Vec<EntreeHistorique> {

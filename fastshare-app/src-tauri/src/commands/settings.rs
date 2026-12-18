@@ -27,6 +27,12 @@ pub async fn historique_lister() -> AppResult<Vec<EntreeHistDto>> {
 }
 
 #[tauri::command]
+pub async fn historique_vider() -> AppResult<()> {
+    crate::historique::vider();
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn notifications_lister() -> AppResult<Vec<NotifDto>> {
     Ok(vec![])
 }

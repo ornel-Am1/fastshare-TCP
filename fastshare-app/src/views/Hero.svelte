@@ -93,12 +93,18 @@
   }
 
   function openTransfers() {
+    // La page Transferts est propre au pair actif : sans pair connecté,
+    // on renvoie vers la découverte au lieu d'ouvrir une console globale.
     const target =
-      $pairActif && connected.some((p) => p.id === $pairActif.id)
+      $pairActif && $pairActif.etat === "connected"
         ? $pairActif
         : connected[0];
     if (!target) {
-      toast("Aucun pair connecté", "Scanne le réseau puis connecte un appareil.", "warning");
+      toast(
+        "Aucun pair",
+        "Connecte un appareil pour ouvrir la page Transferts de ce pair.",
+        "warning"
+      );
       vueActive.set("discovery");
       return;
     }

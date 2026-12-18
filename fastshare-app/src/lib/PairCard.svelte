@@ -2,7 +2,7 @@
 import { get } from "svelte/store";
 import {
   vueActive, pairExpanded, pairActif, setPairEtat, pairs,
-  unreadCounts, toast,
+  unreadCounts, toast, tentativeReconnexion,
 } from "./stores.js";
 import { tauri } from "./tauri.js";
 
@@ -163,7 +163,7 @@ function handleFeatureClick(view) {
         <span>Connexion</span>
       {:else if isPending}
         <span class="spinner"></span>
-        <span>Attente…</span>
+        <span>{tentativeReconnexion(livePair.id) > 0 ? `Reconnexion ${tentativeReconnexion(livePair.id)}/5` : "Attente…"}</span>
       {:else}
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="13" height="13">
           <line x1="18" y1="6" x2="6" y2="18"/>

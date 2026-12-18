@@ -10,6 +10,7 @@ pub mod sessions;
 pub mod fichiers;
 pub mod permissions;
 pub mod settings;
+pub mod nas;
 
 // Réexports pratiques pour `lib.rs`
 pub use comptes::*;
@@ -17,6 +18,7 @@ pub use sessions::*;
 pub use fichiers::*;
 pub use permissions::*;
 pub use settings::*;
+pub use nas::*;
 
 use crate::erreurs::AppError;
 use crate::etat::EtatApp;

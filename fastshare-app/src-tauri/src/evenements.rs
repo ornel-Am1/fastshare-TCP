@@ -117,7 +117,7 @@ pub fn spawn_bridge(app: AppHandle, mut rx: mpsc::Receiver<UiEvent>) {
                 }
 
                 // ═══ Session fermée ═══
-                UiEvent::SessionFermee { pair_pseudo, raison } => {
+                UiEvent::SessionFermee { pair_pseudo, pair_device_id, raison } => {
                     crate::notifications::envoyer_low(
                         "Session fermée",
                         &format!("{} : {}", pair_pseudo, raison),
@@ -126,6 +126,7 @@ pub fn spawn_bridge(app: AppHandle, mut rx: mpsc::Receiver<UiEvent>) {
                         "session_fermee",
                         json!({
                             "pair_pseudo": pair_pseudo,
+                            "pair_device_id": pair_device_id.hex(),
                             "raison": raison,
                         }),
                     );

@@ -114,7 +114,7 @@ pub async fn session_fermer(
 ) -> AppResult<()> {
     let manager = state.manager_requis().await?;
     if let Some(s) = manager.resoudre(pair_id.as_deref().unwrap_or("")).await {
-        let _ = manager.fermer(&s.session_id).await;
+        let _ = manager.fermer(&s.pair_device_id).await;
     }
     Ok(())
 }
@@ -266,5 +266,16 @@ pub async fn connection_refuser(
     let key = fastshare_core::ids::PendingKey::nouveau(account_id, device_id, intent);
     let manager = state.manager_requis().await?;
     let _ = manager.repondre_pending(&key, false).await;
+    Ok(())
+}
+
+
+#[tauri::command]
+pub async fn sessions_fermer_toutes(state: State<'_, EtatApp>) -> AppResult<()> {
+    let manager = state.manager_requis().await?;
+    let sessions = manager.sessions().await;
+    for s in sessions {
+        let _ = manager.fermer(&s.pair_device_id).await;
+    }
     Ok(())
 }

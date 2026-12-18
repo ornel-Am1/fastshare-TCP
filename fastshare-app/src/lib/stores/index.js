@@ -82,6 +82,14 @@ export {
   incrementerNonLus,
   resetNonLus,
   viderPairs,
+  // ⚡ Reconnexion automatique
+  reconnexionsEnCours,
+  marquerReconnexion,
+  finReconnexion,
+  tentativeReconnexion,
+  deconnexionsVolontaires,
+  marquerDeconnexionVolontaire,
+  estDeconnexionVolontaire,
 } from "./pairs.js";
 
 // ════════════════════════════════════════════════════════════
@@ -130,6 +138,10 @@ export {
   transfertsActifs,
   transfertsTermines,
   nbActifs,
+  horlogeDebit,
+  debitReseau,
+  statsSession,
+  resetStatsSession,
   updateActifs,
   updateTermines,
   upsertTransfertActif,
@@ -142,6 +154,28 @@ export {
   reprendre,
   annuler,
 } from "./transferts.js";
+
+// File d'envoi (priorités + réordonnancement)
+export {
+  fileEnvoi,
+  fileTriee,
+  ajouterJobs,
+  retirerJob,
+  deplacerJob,
+  changerPriorite,
+  viderFile,
+  construireJobs,
+  rangPriorite,
+} from "./fileEnvoi.js";
+
+// Préférence d'auto-acceptation par pair
+export {
+  autoAcceptPairs,
+  clePair,
+  estAutoAccept,
+  setAutoAccept,
+  payloadAutoAccept,
+} from "./autoAccept.js";
 
 // ════════════════════════════════════════════════════════════
 // Divers (historique UI, settings UI, onboarding, link)

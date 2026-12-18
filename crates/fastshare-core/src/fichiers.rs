@@ -17,6 +17,10 @@ use std::path::{Path, PathBuf};
 use crate::ids::{Sens, TransferId};
 
 /// Taille de chunk par défaut si l'appelant passe 0 (fallback).
+
+/// Pool Rayon dédié au hash (4 threads). Évite la contention avec Tokio.
+
+
 pub const CHUNK_SIZE: usize = 1 * 1024 * 1024;
 
 /// Dossiers et fichiers jamais exposés, même si sous la racine.
@@ -384,10 +388,7 @@ where
     let taille = meta.len();
 
     // 1. Header
-    eprintln!(
-        "[FICHIERS] 📤 envoi FichierDemande : {} ({} octets, offset={}, hash=vide)",
-        nom_distant, taille, offset
-    );
+    crate::debug!();
     crate::protocole::envoyer(
         writer,
         &crate::protocole::Message::FichierDemande {
@@ -706,11 +707,12 @@ where
         .map_err(|e| format!("open : {e}"))?;
 
     // 4. Hash déporté
-    let (hash_tx, hash_rx) = std::sync::mpsc::sync_channel::<bytes::Bytes>(32);
+    let (hash_tx, hash_rx) = std::sync::mpsc::sync_channel::<bytes::Bytes>(64);
+    // Hash multi-thread via Rayon (update_rayon utilise le pool global)
     let hash_handle = crate::runtime_session::spawn_blocking(move || {
         let mut h = Blake3::new();
         while let Ok(c) = hash_rx.recv() {
-            h.update(&c);
+            h.update_rayon(&c);
         }
         h.finalize().to_hex().to_string()
     });
@@ -752,16 +754,8 @@ where
             .map_err(|e| format!("write : {e}"))?;
 
         // Hash (non-bloquant)
-        match hash_tx.try_send(chunk.clone()) {
-            Ok(()) => {}
-            Err(std::sync::mpsc::TrySendError::Full(_)) => {
-                tokio::task::block_in_place(|| {
-                    let _ = hash_tx.send(chunk);
-                });
-            }
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-                return Err("thread hash terminé".into());
-            }
+        if hash_tx.send(chunk).is_err() {
+            return Err("thread hash terminé".into());
         }
 
         if dernier_prog.elapsed().as_millis() >= 500 || restant == 0 {
@@ -811,10 +805,7 @@ where
     .map_err(|e| e.to_string())?;
 
     if !hash_ok {
-        eprintln!(
-            "[FICHIERS] ❌ hash invalide : {} (attendu={}, recu={}, offset={})",
-            nom, hash_attendu, hash_hex, offset_accepte
-        );
+        crate::debug!();
         let _ = tokio::fs::remove_file(destination).await;
         return Err(format!(
             "hash invalide (attendu: {}, reçu: {})",
@@ -822,10 +813,7 @@ where
             hash_hex
         ));
     }
-    eprintln!(
-        "[FICHIERS] ✅ réception OK : {} ({} octets, hash={})",
-        nom, taille, hash_hex
-    );
+    crate::debug!();
 
     let secs = debut.elapsed().as_secs_f64();
     let debit = if secs > 0.0 {

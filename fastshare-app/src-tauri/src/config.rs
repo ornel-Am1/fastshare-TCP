@@ -7,10 +7,10 @@ fn default_pseudo() -> String { "alice".into() }
 fn default_interface() -> String { "auto".into() }
 fn default_confiance() -> String { "demander".into() }
 fn default_racine() -> String {
-    std::env::var("HOME").unwrap_or_else(|_| "/".into())
+    fastshare_core::paths::racine_nas().to_string_lossy().to_string()
 }
 fn default_reception() -> String {
-    format!("{}/Téléchargements/FastShare", std::env::var("HOME").unwrap_or_else(|_| ".".into()))
+    fastshare_core::paths::dossier_transferts().to_string_lossy().to_string()
 }
 fn default_true() -> bool { true }
 fn default_si_existe() -> String { "renommer".into() }
@@ -109,8 +109,7 @@ impl Default for AvanceCfg {
 }
 
 pub fn chemin_config() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".fastshare").join("config.json")
+    fastshare_core::paths::config_json()
 }
 
 pub fn charger() -> Config {

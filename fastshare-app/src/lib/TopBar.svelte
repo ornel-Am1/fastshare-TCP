@@ -6,7 +6,7 @@
     pairs,
     pairActif,
     transfertsActifs,
-    nbActifs,
+    debitReseau,
     statut,
     rafraichirStatut,
     mettreEnPause,
@@ -95,6 +95,34 @@
     return `${(bytes / 1073741824).toFixed(2)} Go`;
   }
 
+  function fmtDebit(bps) {
+    if (!bps || bps < 1) {
+      return { valeur: "0", unite: "Mo/s", texte: "0 Mo/s" };
+    }
+    if (bps < 1024) {
+      const v = String(Math.round(bps));
+      return { valeur: v, unite: "o/s", texte: `${v} o/s` };
+    }
+    if (bps < 1048576) {
+      const v = (bps / 1024).toFixed(1);
+      return { valeur: v, unite: "Ko/s", texte: `${v} Ko/s` };
+    }
+    const v = (bps / 1048576).toFixed(1);
+    return { valeur: v, unite: "Mo/s", texte: `${v} Mo/s` };
+  }
+
+  $: debit = fmtDebit($debitReseau.total);
+  $: debitTitle =
+    `Débit réseau — envoi ${fmtDebit($debitReseau.envoi).texte}` +
+    ` · réception ${fmtDebit($debitReseau.reception).texte}`;
+
+  // Le panneau ne montre que la relation avec le pair actif. Le débit de la
+  // pastille reste, lui, un indicateur réseau global.
+  $: transfertsPair = $pairActif
+    ? $transfertsActifs.filter((t) => transferPair(t)?.id === $pairActif.id)
+    : [];
+  $: nbActifsPair = transfertsPair.length;
+
   function pct(t) {
     if (!t.total) return 0;
     return Math.min(100, Math.round((t.envoye / t.total) * 100));
@@ -105,7 +133,12 @@
   }
 
   function transferPair(t) {
-    return $pairs.find((p) => p.nom === t.pair_pseudo || p.pseudo === t.pair_pseudo);
+    const cible = (t.pair_pseudo || "").trim().toLowerCase();
+    const correspond = (p) =>
+      [p.nom, p.pseudo, p.device_id].some(
+        (v) => (v || "").trim().toLowerCase() === cible
+      );
+    return $pairs.find(correspond) || ($pairActif && correspond($pairActif) ? $pairActif : null);
   }
 
   async function togglePause(t) {
@@ -138,19 +171,25 @@
 
   function openTransfersPage() {
     transfersOpen = false;
-    const first = $transfertsActifs[0];
-    const target =
-      ($pairActif && $pairs.find((p) => p.id === $pairActif.id && p.etat === "connected")) ||
-      (first && $pairs.find((p) => p.nom === first.pair_pseudo)) ||
-      $pairs.find((p) => p.etat === "connected");
-
-    if (target) {
-      pairActif.set(target);
-      vueActive.set("transfert");
-    } else {
-      toast("Aucun pair connecté", "Connecte un appareil pour voir les transferts.", "warning");
+    if (!$pairActif) {
+      toast(
+        "Aucun pair",
+        "Sélectionne un pair pour ouvrir sa page Transferts.",
+        "warning"
+      );
       vueActive.set("discovery");
+      return;
     }
+    if ($pairActif.etat !== "connected") {
+      toast(
+        "Pair non connecté",
+        `Reconnecte ${$pairActif.nom} pour ouvrir sa page Transferts.`,
+        "warning"
+      );
+      vueActive.set("discovery");
+      return;
+    }
+    vueActive.set("transfert");
   }
 
   function toggleSidebar() {
@@ -199,6 +238,8 @@
       <line x1="3" y1="6" x2="21" y2="6"/>
       <line x1="3" y1="12" x2="21" y2="12"/>
       <line x1="3" y1="18" x2="21" y2="18"/>
+    {:else if name === "activity"}
+      <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
     {/if}
   </svg>
 {/snippet}
@@ -234,26 +275,26 @@
         class="tf-btn"
         class:open={transfersOpen}
         on:click={toggleTransfers}
-        title="Transferts en cours"
+        title="Transferts du pair actif"
         aria-haspopup="true"
         aria-expanded={transfersOpen}
       >
         {@render icon("transfer", 18)}
-        {#if $nbActifs > 0}
-          <span class="tf-badge">{$nbActifs}</span>
+        {#if nbActifsPair > 0}
+          <span class="tf-badge">{nbActifsPair}</span>
         {/if}
       </button>
 
       {#if transfersOpen}
         <div class="tpanel">
           <header class="tp-head">
-            <strong>Transferts</strong>
-            <span>{$nbActifs} actif{$nbActifs > 1 ? "s" : ""}</span>
+            <strong>{$pairActif ? $pairActif.nom : "Transferts"}</strong>
+            <span>{nbActifsPair} actif{nbActifsPair > 1 ? "s" : ""}</span>
           </header>
 
-          {#if $transfertsActifs.length > 0}
+          {#if transfertsPair.length > 0}
             <div class="tp-list">
-              {#each $transfertsActifs as t (t.nom + ":" + t.pair_pseudo)}
+              {#each transfertsPair as t (t.uid || t.nom + ":" + t.pair_pseudo)}
                 <div class="tp-item">
                   <div class="tp-top">
                     <span class="tp-name" title={t.nom}>{t.nom}</span>
@@ -282,15 +323,31 @@
               {/each}
             </div>
           {:else}
-            <div class="tp-empty">Aucun transfert en cours.</div>
+            <div class="tp-empty">
+              {$pairActif
+                ? "Aucun transfert en cours avec ce pair."
+                : "Aucun pair sélectionné."}
+            </div>
           {/if}
 
           <button class="tp-foot" on:click={openTransfersPage}>
-            Ouvrir la page Transferts
+            {$pairActif ? "Ouvrir la page Transferts" : "Choisir un pair"}
           </button>
         </div>
       {/if}
     </div>
+
+    <button
+      class="speed-pill"
+      class:idle={$debitReseau.total < 1}
+      on:click={openTransfersPage}
+      title={debitTitle}
+      aria-label={`Débit réseau ${debit.texte}. Ouvrir les transferts.`}
+    >
+      <span class="sp-icon">{@render icon("activity", 14)}</span>
+      <span class="sp-value">{debit.valeur}</span>
+      <span class="sp-unit">{debit.unite}</span>
+    </button>
 
     <div class="user-menu" bind:this={menuEl}>
     <button class="user-profile" class:open={menuOpen} on:click={toggleMenu}>
@@ -569,6 +626,49 @@
   }
   .tp-foot:hover { background: var(--bg-hover); }
 
+  /* ── Débit réseau (top-right, avant le profil) ────────── */
+  .speed-pill {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    padding: 6px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    color: var(--accent);
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .speed-pill:hover {
+    background: var(--bg-hover);
+    border-color: var(--accent-dim);
+  }
+  .speed-pill.idle {
+    color: var(--text-faint);
+  }
+  .speed-pill.idle:hover {
+    color: var(--text-dim);
+    border-color: var(--border-strong);
+  }
+  .sp-icon {
+    align-self: center;
+    opacity: 0.75;
+    flex-shrink: 0;
+  }
+  .sp-value {
+    font-family: "SF Mono", Monaco, monospace;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: -0.2px;
+  }
+  .sp-unit {
+    font-family: "SF Mono", Monaco, monospace;
+    font-size: 9.5px;
+    color: var(--text-faint);
+    font-weight: 500;
+  }
+
   .hamburger {
     display: none;
     width: 36px;
@@ -773,6 +873,7 @@
     .net-text, .net-port { display: none; }
     .net-pill { padding: 7px; }
     .top-right { gap: 6px; }
+    .speed-pill { padding: 6px 9px; }
   }
 
   @media (max-width: 700px) {
@@ -787,5 +888,9 @@
     .user-profile { padding: 4px; border-radius: 50%; }
     .chevron { display: none; }
     .avatar { width: 32px; height: 32px; font-size: 14px; }
+    .sp-icon { display: none; }
+    .speed-pill { padding: 6px 8px; gap: 4px; }
+    .sp-value { font-size: 11.5px; }
+    .sp-unit { font-size: 9px; }
   }
 </style>

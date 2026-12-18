@@ -27,11 +27,7 @@ pub async fn compte_creer(
     state: State<'_, EtatApp>,
 ) -> AppResult<CompteInfoDto> {
     let t_total = std::time::Instant::now();
-    let home = std::env::var("HOME")
-        .map_err(|e| AppError::interne(format!("HOME : {e}")))?;
-    let chemin = PathBuf::from(&home)
-        .join(".fastshare")
-        .join(format!("{}.trfcompte", pseudo));
+    let chemin = fastshare_core::paths::compte_fichier(&pseudo);
     if let Some(p) = chemin.parent() {
         std::fs::create_dir_all(p)
             .map_err(|e| AppError::interne(format!("create_dir_all : {e}")))?;
@@ -136,7 +132,7 @@ pub async fn compte_info(state: State<'_, EtatApp>) -> AppResult<Option<CompteIn
 pub async fn comptes_lister() -> AppResult<Vec<CompteListeDto>> {
     let home = std::env::var("HOME")
         .map_err(|e| AppError::interne(format!("HOME : {e}")))?;
-    let dir = PathBuf::from(&home).join(".fastshare");
+    let dir = fastshare_core::paths::data_dir();
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Ok(Vec::new());
     };
@@ -172,7 +168,7 @@ pub async fn comptes_lister() -> AppResult<Vec<CompteListeDto>> {
 pub async fn logout(state: State<'_, EtatApp>) -> AppResult<()> {
     if let Ok(manager) = state.manager_requis().await {
         for s in manager.sessions().await {
-            let _ = manager.fermer(&s.session_id).await;
+            let _ = manager.fermer(&s.pair_device_id).await;
         }
     }
     if let Some(h) = state.serveur.write().await.take() {
@@ -223,8 +219,12 @@ async fn demarrer_services(state: &State<'_, EtatApp>) -> AppResult<u16> {
     let account_id = compte.account_id;
     let device_id = appareil.device_id();
 
-    // ⚡ Détection auto du port libre (à partir de 8443)
-    let port = trouver_port_libre(8443);
+    // ⚡ Port de départ configurable via FASTSHARE_PORT
+    let port_depart = fastshare_core::paths::port_depart();
+    let port = trouver_port_libre(port_depart);
+    if port != port_depart {
+        eprintln!("[comptes] port {} occupé, utilisation du port {} libre", port_depart, port);
+    }
     if port != 8443 {
         eprintln!("[comptes] port 8443 occupé, utilisation du port {port}");
     }

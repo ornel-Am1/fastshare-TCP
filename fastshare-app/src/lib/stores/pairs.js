@@ -199,3 +199,40 @@ export function viderPairs() {
   pairsConnectes.set([]);
   pairExpanded.set(null);
 }
+
+
+// ════════════════════════════════════════════════════════════
+// Reconnexion automatique
+// ════════════════════════════════════════════════════════════
+
+export const reconnexionsEnCours = writable({});
+
+export function marquerReconnexion(peerId, tentative) {
+  reconnexionsEnCours.update((m) => ({ ...m, [peerId]: tentative }));
+}
+
+export function finReconnexion(peerId) {
+  reconnexionsEnCours.update((m) => {
+    const copy = { ...m };
+    delete copy[peerId];
+    return copy;
+  });
+}
+
+export function tentativeReconnexion(peerId) {
+  return get(reconnexionsEnCours)[peerId] || 0;
+}
+
+export const deconnexionsVolontaires = new Set();
+
+export function marquerDeconnexionVolontaire(peerId) {
+  deconnexionsVolontaires.add(peerId);
+}
+
+export function estDeconnexionVolontaire(peerId) {
+  const present = deconnexionsVolontaires.has(peerId);
+  if (present) {
+    deconnexionsVolontaires.delete(peerId);
+  }
+  return present;
+}

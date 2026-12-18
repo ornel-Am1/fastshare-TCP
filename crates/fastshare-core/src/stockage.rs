@@ -48,7 +48,6 @@ use zeroize::Zeroize;
 const MAGIC: &[u8; 8] = b"TRFCOMP4";
 const TAILLE_SALT: usize = 16;
 const TAILLE_NONCE: usize = 12;
-const TAILLE_TAG: usize = 16;
 const ARGON_M: u32 = 16 * 1024;
 const ARGON_T: u32 = 1;
 const ARGON_P: u32 = 1;

@@ -11,7 +11,7 @@ const CACHE_VERSION: u32 = 1;
 
 fn default_pipelining() -> usize { 2 }
 const TAILLE_CHUNK_MIN: usize = 4 * 1024 * 1024;
-const TAILLE_CHUNK_MAX: usize = 32 * 1024 * 1024;
+const TAILLE_CHUNK_MAX: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Capacites {
@@ -161,6 +161,8 @@ impl Capacites {
             4 * 1024 * 1024
         } else if ram_mb < 4096 {
             8 * 1024 * 1024
+        } else if disque_est_ssd && ram_mb >= 16384 {
+            64 * 1024 * 1024
         } else if disque_est_ssd && ram_mb >= 8192 {
             32 * 1024 * 1024
         } else {
@@ -232,11 +234,7 @@ impl Capacites {
 }
 
 pub fn chemin_cache() -> PathBuf {
-    std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join(".fastshare")
-        .join("capacites.json")
+    crate::paths::capacites_json()
 }
 
 fn charger_cache(chemin: &Path) -> Option<Capacites> {
